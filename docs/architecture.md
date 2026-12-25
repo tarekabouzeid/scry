@@ -52,7 +52,7 @@ flowchart LR
 | ------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
 | Identity provider  | Sign-in (Authorization Code + PKCE)                                      | Nobody can sign in                                            |
 | AI gateway         | Embeddings (search, duplicates), Ask Scry, drafts, TL;DRs, brief wording | Everything else works; AI features hide or explain themselves |
-| Chat webhook, SMTP | Real-time alerts (opt-in) and the weekly digest                          | Only the in-app inbox                                         |
+| Chat webhook, SMTP | Real-time alerts, personal email (both opt-in) and the weekly digest     | Only the in-app inbox                                         |
 
 ## 2. Deployment
 
@@ -104,6 +104,10 @@ flowchart TB
   directly (CORS allows `WEB_ORIGIN`, with credentials).
 - The HNSW vector index is built by the api (on boot, and when the embedding
   size changes), not by a migration.
+- Every container runs without root. The api is ready (`/health/ready`) only
+  while it can reach Postgres; `/health` says just that the process is up.
+- The Helm chart generates the bundled Postgres's password into a Secret on
+  install and keeps it on upgrades.
 - Backups: `infra/docker/backup.sh` (Postgres dump); Redis holds only queues
   and caches.
 
@@ -141,7 +145,7 @@ flowchart TB
   subgraph background["Background (BullMQ on Redis)"]
     direction LR
     jobs["jobs<br/>embedding → overlaps, tldr"]
-    notif["notifications<br/>inbox, alerts, weekly digest"]
+    notif["notifications<br/>inbox, email, alerts, weekly digest"]
   end
 
   subgraph platform["Platform"]
@@ -172,8 +176,8 @@ flowchart TB
 | `chat`          | Ask Scry (an agent with search, look-up and register tools)         | Tools keep the rules; evidence only from what tools returned                         |
 | `reports`       | The brief                                                           | Every figure computed in SQL; AI may only reword                                     |
 | `llm`           | AI settings (secrets encrypted), gateway auth, usage                | Changes broadcast to every replica over Redis                                        |
-| `jobs`          | Embedding and TL;DR queues                                          | Backfill on boot and when AI settings change                                         |
-| `notifications` | Inbox, follows, alerts, weekly digest                               | Best effort: never fails the action that caused it                                   |
+| `jobs`          | Embedding and TL;DR queues                                          | Retries; a sweep picks up what an outage missed; backfill on boot and AI changes     |
+| `notifications` | Inbox, email to people who ask for it, follows, alerts, digest      | Best effort: never fails the action that caused it                                   |
 | `mcp`           | MCP endpoint, OAuth 2.1 server, usage log                           | Off until an admin turns it on                                                       |
 
 ## 4. Data model
@@ -221,6 +225,7 @@ erDiagram
     vector embedding
     text embedding_key
     text tldr
+    boolean restricted "own team, owners and admins only"
     uuid merged_into_id FK
   }
   edges {
@@ -251,6 +256,7 @@ erDiagram
     text oidc_subject "who they are at the IdP"
     timestamp deactivated_at
     timestamp sessions_valid_from
+    boolean email_notifications
   }
   oauth_grants {
     text refresh_token_hash
@@ -287,7 +293,7 @@ sequenceDiagram
   A--)Q: enqueue embedding + tldr
   A-->>W: 201 (shown as "Indexing")
   Q->>J: embedding job
-  J->>L: embed title + summary + tags
+  J->>L: embed title + summary
   J->>DB: store vector + embedding_key
   J->>DB: nearest other teams' work (HNSW)
   alt similar enough
@@ -298,6 +304,10 @@ sequenceDiagram
   J->>L: one-line summary (structured output)
   J->>DB: store tldr
 ```
+
+A restricted initiative is embedded (so its own team can search for it) but
+skips the duplicate check. Failed jobs retry, and a periodic sweep queues any
+initiative whose vector or TL;DR is out of date.
 
 ### 5.2 Ask Scry
 

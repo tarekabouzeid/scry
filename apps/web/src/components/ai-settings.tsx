@@ -966,6 +966,11 @@ JWT_AUDIENCE=${auth.audience || "litellm"}`}
             </Field>
           ))}
         </div>
+        <p className="mt-3 text-xs text-subtle">
+          The defaults are strict: few false alarms, but with some models they miss duplicates
+          written in different words. If you know of two that weren&apos;t flagged, lower the
+          overlap alert a little at a time.
+        </p>
       </Section>
 
       <Section

@@ -68,6 +68,7 @@ test("a restricted initiative says who can see it, and stays off other teams' li
   await form.getByLabel("Summary").fill("Early conversations we don't want to share yet.");
   await form.getByRole("checkbox", { name: /Only my team/ }).check();
   await expect(form.getByText(/won't be checked for duplicates/)).toBeVisible();
+  await expect(form.getByText(/visible to every team/)).toHaveCount(0);
   await form.getByRole("button", { name: "Create initiative" }).click();
 
   await page.getByRole("row", { name: /Quiet vendor talks/ }).click();

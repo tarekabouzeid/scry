@@ -204,11 +204,13 @@ export function InitiativeFormDialog({
         ? "Register this idea"
         : "New initiative";
   const description =
-    mode === "register"
-      ? "Check the details before saving. Every team will be able to see it, unless you restrict it."
-      : mode === "create"
-        ? "Make it visible to every team, so overlapping work gets caught early."
-        : undefined;
+    state.restricted && mode !== "edit"
+      ? "Restricted: other teams won't see it."
+      : mode === "register"
+        ? "Check the details before saving. Every team will be able to see it, unless you restrict it."
+        : mode === "create"
+          ? "Make it visible to every team, so overlapping work gets caught early."
+          : undefined;
 
   return (
     <Dialog

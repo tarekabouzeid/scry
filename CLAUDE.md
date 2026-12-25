@@ -35,6 +35,10 @@ Product principles:
 - **Outside AI tools only read, and always as a person.** The MCP server has
   no write tools, needs a signed-in person (OAuth or a token), is off until
   an admin turns it on, and logs every call.
+- **Open by default, restricted by exception.** A restricted initiative is
+  seen only by its team, submitter, contact and admins. It has no
+  relationships, demand, duplicates or merges, and shared views (brief,
+  graph, tags, digest, chat alerts) leave it out for everyone.
 - **Merging needs both sides.** Only a flagged duplicate can be merged, and
   the target's owners accept unless the person merging can edit both.
 - **Plain UI copy.** Short, specific, no jargon or hype. Match the tone of
@@ -106,7 +110,8 @@ docs            User guide, demo and pilot guides, architecture diagrams, screen
   replica reloads.
 - `jobs`: BullMQ queues. `embedding` (then overlap detection) and `tldr`
   (one-line summaries; skipped when the input fingerprint is unchanged).
-  Both backfill on boot and when AI settings are saved.
+  Both retry, backfill on boot and when AI settings are saved, and a sweep
+  queues whatever an outage missed.
 - `mcp`: the read-only MCP server for AI tools (`POST /mcp`, Streamable
   HTTP, stateless, JSON answers; the protocol is `mcp-protocol.ts`, no SDK)
   and Scry as its OAuth 2.1 authorization server (`oauth.service.ts`):
@@ -120,7 +125,18 @@ docs            User guide, demo and pilot guides, architecture diagrams, screen
   `mcp-tools.service.ts` through the same services as the web app. Off until
   an admin turns it on (`app_settings`, audited); every call goes to
   `mcp_calls` (kept `MCP_LOG_RETENTION_DAYS`, default 90).
-- `notifications`, `activity`, `audit`, `teams`, `users`, `onboarding`.
+- `notifications`: inbox, follows, chat alerts, weekly digest, and personal
+  email (`users.email_notifications`, off by default) sent through a BullMQ
+  queue (`email.queue.ts`).
+- `users`: `GET /users` is paged (`{ items, nextCursor }`); names by id come
+  from `/users/lookup`, totals from `/users/counts` (admins). Never load
+  everyone.
+- `activity`, `audit`, `teams`, `onboarding`.
+- `common/visibility.ts`: who may see an initiative. **Any new query that
+  returns initiatives, or anything hanging off one, takes the viewer and
+  uses `visibleTo` / `assertVisible`**, or leaves restricted work out if the
+  result is shared. A link to another initiative is made in a transaction
+  with `lockShared`. `restricted.test.ts` probes every read path: add yours.
 - `common/permissions.ts`: who may edit/relate initiatives. The web app
   mirrors these rules (e.g. which board cards are draggable); change both.
 - `common/throttle.ts`: per-caller rate limits in Redis (fail open).
@@ -185,7 +201,11 @@ type-checking or building `api`/`web` (turbo handles it for `pnpm build`).
   one step at a time. **When you add an LLM call
   with a new schema, add a handler there**, or the demo and e2e tests break.
 - Add e2e coverage for new user-facing flows; prefer role/label selectors.
-- **CI** (`.github/workflows/ci.yml`) runs the checks and both e2e suites.
+- `ui/accessibility.spec.ts` runs axe (WCAG AA) over every view in both
+  themes. Status and accent tokens must read as text on a 10% tint of
+  themselves (4.5:1).
+- **CI** (`.github/workflows/ci.yml`) runs the checks and both e2e suites,
+  audits what ships, builds both images and renders the Helm chart.
 - The one thing e2e can't cover is a real IdP: after touching sign-in, sign
   in through Keycloak in the Docker demo (`docs/demo.md`).
 
@@ -297,10 +317,16 @@ committing: the demo data drives what's on screen.
 ## Known gaps
 
 - Answer, draft, TL;DR and brief-summary quality with a real chat model,
-  and the default match and overlap thresholds with a real embedding model.
+  and the default match and overlap thresholds with the models people
+  really use. Measured once with all-MiniLM-L6-v2 on 16 reworded demo
+  initiatives: duplicates scored 0.40–0.74, near misses in the same area
+  0.22–0.43. The 0.85 default caught none; 0.55 caught 10 with no false
+  flags. Questions scored 0.31–0.72 against the right answer (0.65 found 3
+  of 24) and at most 0.29 when nothing fitted.
   The demo LLM's word-hash embeddings miss conversational phrasing ("who is
   working on churn") that a real model would match.
-- The Helm chart on a real cluster.
+- The Helm chart on a real cluster. (Its images, users and dropped
+  capabilities were tried in plain Docker.)
 - Claude Code, Cursor and VS Code against a deployed Scry over https (their
   own OAuth handling, redirect URIs and client names).
 - The JWT auth modes against a licensed LiteLLM (its JWT auth is an

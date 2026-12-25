@@ -35,7 +35,10 @@ works with any OpenAI-compatible AI endpoint, or without AI at all.
   you zoom in.
 - **A portfolio brief** for leadership: what needs a decision, the most
   wanted work, emerging themes and what changed, on one printable page.
-- **Notifications**, follows, comments and a full history per initiative.
+- **Notifications** (in the app, and by email for those who want it),
+  follows, comments and a full history per initiative.
+- **Restricted initiatives** for work that isn't ready to share: only the
+  owning team and admins see them.
 - **Ask Scry from your AI tools.** A read-only MCP server for Claude, Cursor,
   VS Code and other assistants: people sign in as themselves, admins switch
   it on and see every call.
@@ -113,7 +116,9 @@ helm install scry infra/helm/scry \
 
 `infra/helm/scry/values.yaml` lists the options: ingress, bundled or
 external Postgres and Valkey (any Redis-compatible server works), secrets
-and resources.
+and resources. The bundled Postgres's password is generated on install; with
+Argo CD or another tool that renders the chart without a cluster, set
+`postgres.password` or `postgres.existingSecret`.
 
 ## Configuration
 
@@ -153,6 +158,13 @@ latency and tokens.
 - `docker-compose.litellm.yml` adds a local LiteLLM gateway
   (`infra/docker/litellm.config.yaml`).
 
+Two teams' initiatives are flagged as a possible duplicate above a similarity
+of 0.85, which you can change under **Matching**. The right number depends on
+the embedding model. With `all-MiniLM-L6-v2`, a small open model, duplicates
+written in different words scored 0.40–0.74 and other work in the same area
+0.22–0.43, so 0.85 flagged none of them and 0.55 most. Try it with a few
+duplicates you know about.
+
 Without AI, Scry still works; Ask Scry, duplicate detection, TL;DRs and the
 writing help are turned off.
 
@@ -168,6 +180,8 @@ public address isn't `NEXT_PUBLIC_API_URL`; `MCP_LOG_RETENTION_DAYS`
 
 Everyone has an in-app inbox. For more:
 
+- With `SMTP_*` set, people can have their own notifications emailed
+  (**Settings → Following**; off by default).
 - `NOTIFICATIONS_ALERTS=true` with `NOTIFICATIONS_WEBHOOK_URL` posts events
   to a Slack- or Matrix-compatible webhook as they happen.
 - `NOTIFICATIONS_CHANNEL=webhook` or `email` (with `SMTP_*` and
