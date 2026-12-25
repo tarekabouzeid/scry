@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from "../auth/types";
 import { ActivityService } from "../activity/activity.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { InitiativesService } from "./initiatives.service";
+import { assertVisible, lockShared, type Viewer } from "../common/visibility";
 import { JobsService } from "../jobs/jobs.service";
 
 /** "We need this too" — other teams saying an initiative matters to them. */
@@ -20,8 +21,8 @@ export class SignalsService {
     private readonly jobs: JobsService,
   ) {}
 
-  async list(initiativeId: string) {
-    await this.initiatives.getOrThrow(initiativeId);
+  async list(viewer: Viewer, initiativeId: string) {
+    await assertVisible(this.db, viewer, initiativeId);
     const rows = await this.db
       .select({
         id: initiativeSignals.id,
@@ -42,7 +43,7 @@ export class SignalsService {
 
   /** Say (or say again, which confirms it's still needed) that your team needs this. */
   async add(user: AuthenticatedUser, initiativeId: string, note: string) {
-    const initiative = await this.initiatives.getOrThrow(initiativeId);
+    const initiative = await this.initiatives.getOrThrow(user, initiativeId);
     if (!user.teamId) throw new BadRequestException("Join a team first");
     if (initiative.teamId === user.teamId) {
       throw new BadRequestException("It's your own team's initiative");
@@ -62,13 +63,17 @@ export class SignalsService {
           eq(initiativeSignals.userId, user.id),
         ),
       );
-    await this.db
-      .insert(initiativeSignals)
-      .values({ initiativeId, userId: user.id, teamId: user.teamId, note: trimmed })
-      .onConflictDoUpdate({
-        target: [initiativeSignals.initiativeId, initiativeSignals.userId],
-        set: { note: trimmed, teamId: user.teamId, confirmedAt: new Date() },
-      });
+    const mine = { userId: user.id, teamId: user.teamId, note: trimmed };
+    await this.db.transaction(async (tx) => {
+      await lockShared(tx, [initiativeId]);
+      await tx
+        .insert(initiativeSignals)
+        .values({ initiativeId, ...mine })
+        .onConflictDoUpdate({
+          target: [initiativeSignals.initiativeId, initiativeSignals.userId],
+          set: { note: mine.note, teamId: mine.teamId, confirmedAt: new Date() },
+        });
+    });
 
     // Only the first signal is news; editing the note isn't worth a ping.
     if (!existing) {
@@ -93,7 +98,7 @@ export class SignalsService {
       });
     }
     this.jobs.enqueueTldr(initiativeId);
-    return this.list(initiativeId);
+    return this.list(user, initiativeId);
   }
 
   async remove(user: AuthenticatedUser, initiativeId: string) {
@@ -106,6 +111,6 @@ export class SignalsService {
         ),
       );
     this.jobs.enqueueTldr(initiativeId);
-    return this.list(initiativeId);
+    return this.list(user, initiativeId);
   }
 }

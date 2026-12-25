@@ -1,4 +1,5 @@
 import {
+  boolean,
   customType,
   date,
   index,
@@ -52,6 +53,9 @@ export const initiatives = pgTable(
     tags: text("tags").array().notNull().default([]),
     // Optional convenience link to a Jira epic / Confluence page — never a dependency.
     externalLink: text("external_link"),
+    // Only its team, its owners and admins see it. Shared views (graph, brief,
+    // overlaps, digests) leave it out for everyone; see common/visibility.ts.
+    restricted: boolean("restricted").notNull().default(false),
     // Why it's on hold, in the owner's words; only meaningful while on hold.
     holdReason: text("hold_reason"),
     embedding: anyVector("embedding"),
@@ -128,7 +132,7 @@ export type PublicInitiativeRow = Omit<InitiativeRow, "embedding" | "embeddingKe
 // whether this initiative is findable by semantic search.
 export const initiativeListColumns = {
   ...initiativePublicColumns,
-  embeddingReady: sql<boolean>`${initiatives.embedding} is not null`,
+  embeddingReady: sql<boolean>`${initiatives.embeddingKey} is not null`,
   // How many other teams said "we need this too" (initiative_signals). The
   // outer column is spelled out: drizzle renders ${initiatives.id} unqualified
   // here, which inside the subquery would mean the signal's own id.

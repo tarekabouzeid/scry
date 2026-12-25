@@ -39,6 +39,10 @@ import type {
   TeamMember,
   TeamOptions,
   User,
+  UserCounts,
+  UserPage,
+  UserPreferences,
+  DirectoryUser,
   UserRole,
   GraphOverview,
   GraphTeamDetail,
@@ -63,6 +67,16 @@ export interface InitiativeInput {
   tags?: string[];
   externalLink?: string | null;
   holdReason?: string | null;
+  restricted?: boolean;
+}
+
+export interface UserListQuery {
+  search?: string;
+  teamId?: string;
+  /** Only people in a team. */
+  inTeam?: boolean;
+  limit?: number;
+  cursor?: string;
 }
 
 /** Filters the list and the counts share. */
@@ -269,7 +283,18 @@ export const api = {
   resolveOverlap: (id: string, status: OverlapStatus) =>
     request<Overlap>(`/overlaps/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
 
-  listUsers: () => request<User[]>("/users"),
+  /** One page of people by name; `search` matches names, emails and team names. */
+  listUsers: (query: UserListQuery = {}) => request<UserPage>(`/users${queryString(query)}`),
+  /** At most 200 ids; unknown ones are left out. */
+  lookupUsers: (ids: string[]) =>
+    request<DirectoryUser[]>(`/users/lookup?ids=${ids.map(encodeURIComponent).join(",")}`),
+  userCounts: () => request<UserCounts>("/users/counts"),
+  userTokens: (userId: string) => request<PersonalAccessToken[]>(`/users/${userId}/tokens`),
+  revokeUserToken: (userId: string, id: string) =>
+    request<void>(`/users/${userId}/tokens/${id}`, { method: "DELETE" }),
+  preferences: () => request<UserPreferences>("/me/preferences"),
+  updatePreferences: (dto: { emailNotifications: boolean }) =>
+    request<UserPreferences>("/me/preferences", { method: "PATCH", body: JSON.stringify(dto) }),
   updateUser: (id: string, dto: { teamId?: string | null; role?: UserRole; teamAdmin?: boolean }) =>
     request<User>(`/users/${id}`, { method: "PATCH", body: JSON.stringify(dto) }),
   deactivateUser: (id: string) => request<User>(`/users/${id}/deactivate`, { method: "POST" }),

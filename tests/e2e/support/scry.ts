@@ -85,11 +85,11 @@ export async function initiativeId(title: string) {
 }
 
 /** Connect the (unauthenticated) demo LLM as alice — what the demo's step 0 does. */
-export async function connectDemoLlm() {
+export async function connectDemoLlm(baseUrl = env.llmUrl) {
   const alice = await as("alice");
   const view = await alice.call("GET", "/admin/llm");
   const settings = view.data.defaults;
-  settings.connection.baseUrl = env.llmUrl;
+  settings.connection.baseUrl = baseUrl;
   const saved = await alice.call("PUT", "/admin/llm", { settings });
   if (saved.status !== 200)
     throw new Error(`Couldn't connect the demo LLM: ${JSON.stringify(saved.data)}`);

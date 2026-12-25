@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { InitiativeStatus, InitiativeTier } from "@scry/shared";
-import { Target, Zap } from "lucide-react";
+import { Lock, Target, Zap } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { STATUS_META, TIER_LABEL } from "@/lib/format";
 
@@ -32,6 +32,19 @@ export function TierBadge({ tier }: { tier: string }) {
     >
       <Icon className="h-3 w-3" />
       {TIER_LABEL[tier as InitiativeTier] ?? tier}
+    </span>
+  );
+}
+
+/** Only its own team, its owners and admins see this one. */
+export function RestrictedBadge() {
+  return (
+    <span
+      title="Only the owning team, its submitter and contact, and admins can see this"
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-elevated px-1.5 py-0.5 text-xs text-muted"
+    >
+      <Lock className="h-3 w-3" />
+      Restricted
     </span>
   );
 }

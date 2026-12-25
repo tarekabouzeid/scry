@@ -22,6 +22,8 @@ export const users = pgTable(
     teamAdmin: boolean("team_admin").notNull().default(false),
     // When they finished or skipped the product tour; null shows it on next visit.
     tourSeenAt: timestamp("tour_seen_at", { withTimezone: true }),
+    // Also email them what lands in their inbox (when the install can send email).
+    emailNotifications: boolean("email_notifications").notNull().default(false),
     // Set when an admin cuts them off; they can't sign in or use a token.
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
     // Sessions issued before this don't count (deactivating or resetting access).

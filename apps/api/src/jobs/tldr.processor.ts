@@ -117,32 +117,42 @@ export class TldrProcessor implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** Rewrite one TL;DR if what it's written from has changed; false when there was nothing to do. */
+  private async rewrite(initiativeId: string): Promise<boolean> {
+    const input = await this.inputFor(initiativeId);
+    if (!input) return false;
+    const source = tldrSource(input);
+    const [current] = await this.db
+      .select({ tldrSource: initiatives.tldrSource })
+      .from(initiatives)
+      .where(eq(initiatives.id, initiativeId))
+      .limit(1);
+    if (current?.tldrSource === source) return false; // nothing it's written from has changed
+
+    const { tldr } = await this.llm.object("tasks", {
+      schema: tldrSchema,
+      system: TLDR_SYSTEM,
+      prompt: tldrPrompt(input),
+    });
+    const text = tldr.replace(/\s+/g, " ").trim();
+    if (!text) return false;
+    await this.db
+      .update(initiatives)
+      .set({ tldr: text.slice(0, 300), tldrSource: source, tldrAt: new Date() })
+      .where(eq(initiatives.id, initiativeId));
+    return true;
+  }
+
   onModuleInit() {
     this.worker = new Worker<GenerateTldrJob>(
       TLDR_QUEUE,
       async (job) => {
         if (!(await this.llm.isConfigured())) return;
-        const input = await this.inputFor(job.data.initiativeId);
-        if (!input) return;
-        const source = tldrSource(input);
-        const [current] = await this.db
-          .select({ tldrSource: initiatives.tldrSource })
-          .from(initiatives)
-          .where(eq(initiatives.id, job.data.initiativeId))
-          .limit(1);
-        if (current?.tldrSource === source) return; // nothing it's written from has changed
-
-        const { tldr } = await this.llm.object("tasks", {
-          schema: tldrSchema,
-          system: TLDR_SYSTEM,
-          prompt: tldrPrompt(input),
-        });
-        const text = tldr.replace(/\s+/g, " ").trim();
-        if (!text) return;
-        await this.db
-          .update(initiatives)
-          .set({ tldr: text.slice(0, 300), tldrSource: source, tldrAt: new Date() })
-          .where(eq(initiatives.id, job.data.initiativeId));
+        // An edit made while the model is writing can't queue another job (same
+        // id), so look again afterwards, a few times at most.
+        for (let pass = 0; pass < 3; pass++) {
+          if (!(await this.rewrite(job.data.initiativeId))) return;
+        }
       },
       {
         connection: this.connection,
@@ -156,6 +166,13 @@ export class TldrProcessor implements OnModuleInit, OnModuleDestroy {
     );
     this.worker.on("failed", (job, err) => {
       this.logger.error(`TL;DR job ${job?.id} failed: ${err.message}`);
+      if (!job || job.attemptsMade < (job.opts.attempts ?? 1)) return;
+      // Out of tries: forget what the old one was written from, so the sweep retries it.
+      this.db
+        .update(initiatives)
+        .set({ tldrSource: null })
+        .where(eq(initiatives.id, job.data.initiativeId))
+        .catch((e: Error) => this.logger.warn(`Couldn't mark a TL;DR as stale: ${e.message}`));
     });
     void this.backfillOnBoot();
   }

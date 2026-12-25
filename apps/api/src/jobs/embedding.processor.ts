@@ -5,19 +5,21 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from "@nestjs/common";
-import { Worker } from "bullmq";
+import { Worker, type Queue } from "bullmq";
 import { ConfigService } from "@nestjs/config";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { initiatives, type Db } from "@scry/db";
 import Redis from "ioredis";
 import { DB } from "../db/db.module";
 import { LlmService } from "../llm/llm.service";
 import { OverlapsService } from "../overlaps/overlaps.service";
 import { JobsService } from "./jobs.service";
-import { REDIS_CONNECTION } from "./queue.module";
+import { EMBEDDING_QUEUE_TOKEN, REDIS_CONNECTION } from "./queue.module";
 import {
   DEFAULT_EMBEDDING_CONCURRENCY,
   EMBEDDING_QUEUE,
+  SWEEP_EVERY_MS,
+  SWEEP_JOB,
   concurrencyFrom,
   type GenerateEmbeddingJob,
 } from "./jobs.constants";
@@ -30,6 +32,7 @@ export class EmbeddingProcessor implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(REDIS_CONNECTION) private readonly connection: Redis,
+    @Inject(EMBEDDING_QUEUE_TOKEN) private readonly queue: Queue,
     private readonly llm: LlmService,
     private readonly overlaps: OverlapsService,
     private readonly jobs: JobsService,
@@ -44,6 +47,7 @@ export class EmbeddingProcessor implements OnModuleInit, OnModuleDestroy {
       async (job) => {
         // Not configured: leave it unindexed; saving AI settings backfills.
         if (!(await this.llm.isConfigured())) return;
+        if (job.name === SWEEP_JOB) return this.jobs.sweep();
 
         const ids =
           job.data.initiativeIds ?? (job.data.initiativeId ? [job.data.initiativeId] : []);
@@ -61,7 +65,14 @@ export class EmbeddingProcessor implements OnModuleInit, OnModuleDestroy {
           await this.db
             .update(initiatives)
             .set({ embedding: embeddings[n]!, embeddingKey: key })
-            .where(eq(initiatives.id, row.id));
+            // Edited while the model was working: that edit queued its own job.
+            .where(
+              and(
+                eq(initiatives.id, row.id),
+                eq(initiatives.title, row.title),
+                eq(initiatives.summary, row.summary),
+              ),
+            );
         }
 
         // Now that they're searchable, check each against other teams' work.
@@ -82,6 +93,14 @@ export class EmbeddingProcessor implements OnModuleInit, OnModuleDestroy {
     });
 
     void this.backfillOnBoot();
+    // Not awaited: with Redis down it would hold up the whole boot.
+    this.queue
+      .upsertJobScheduler(
+        SWEEP_JOB,
+        { every: SWEEP_EVERY_MS },
+        { name: SWEEP_JOB, opts: { removeOnComplete: true, removeOnFail: true } },
+      )
+      .catch((err: Error) => this.logger.error(`Failed to schedule the sweep: ${err.message}`));
   }
 
   private async backfillOnBoot() {

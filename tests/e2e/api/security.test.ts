@@ -136,7 +136,7 @@ describe("people directory", () => {
   it("non-admins see directory fields only; admins and yourself see everything", async () => {
     const bob = await as("bob");
     const list = await bob.call("GET", "/users");
-    expect(Object.keys(list.data[0]).sort()).toEqual([
+    expect(Object.keys(list.data.items[0]).sort()).toEqual([
       "email",
       "id",
       "name",
@@ -146,7 +146,7 @@ describe("people directory", () => {
     const alice = await userRow("alice");
     expect((await bob.call("GET", `/users/${alice.id}`)).data).not.toHaveProperty("role");
     expect((await bob.call("GET", `/users/${bob.user.id}`)).data.role).toBe("member");
-    expect((await (await as("alice")).call("GET", "/users")).data[0]).toHaveProperty("role");
+    expect((await (await as("alice")).call("GET", "/users")).data.items[0]).toHaveProperty("role");
   });
 
   it("won't demote the last admin", async () => {

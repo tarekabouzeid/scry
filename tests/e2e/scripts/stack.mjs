@@ -28,6 +28,11 @@ const apiEnv = {
   OIDC_CLIENT_ID: "scry-e2e",
   OIDC_CLIENT_SECRET: "unused",
   OIDC_REDIRECT_URI: "http://localhost:3001/auth/callback",
+  // Suites that read mail listen here (support/mailbox.ts); nobody else does.
+  NOTIFICATIONS_CHANNEL: "email",
+  NOTIFICATIONS_EMAIL_TO: "everyone@example.com",
+  SMTP_HOST: "localhost",
+  SMTP_PORT: "2525",
 };
 
 const services = [

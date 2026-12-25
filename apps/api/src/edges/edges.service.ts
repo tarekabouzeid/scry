@@ -20,10 +20,12 @@ import {
   type InitiativeRow,
 } from "@scry/db";
 import { DB } from "../db/db.module";
+import { isUniqueViolation } from "../db/errors";
 import type { AuthenticatedUser } from "../auth/types";
 import { ActivityService } from "../activity/activity.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { OverlapsService } from "../overlaps/overlaps.service";
+import { assertVisible, canSee, lockShared, type Viewer } from "../common/visibility";
 import { canRelateInitiative } from "../common/permissions";
 import { JobsService } from "../jobs/jobs.service";
 
@@ -68,12 +70,11 @@ export class EdgesService {
    * An initiative, or a team's related work, and what's up to `hops`
    * relationship steps away, capped (the graph view never draws the whole org).
    */
-  async neighbourhood(options: {
-    initiativeId?: string;
-    teamId?: string;
-    hops: number;
-    limit: number;
-  }) {
+  async neighbourhood(
+    viewer: Viewer,
+    options: { initiativeId?: string; teamId?: string; hops: number; limit: number },
+  ) {
+    if (options.initiativeId) await assertVisible(this.db, viewer, options.initiativeId);
     const found = await neighbourhood(this.db, options);
     const rows = found.ids.length
       ? await this.db
@@ -100,7 +101,8 @@ export class EdgesService {
     return { teamId, ...(await teamGraph(this.db, teamId)) };
   }
 
-  async listForInitiative(initiativeId: string) {
+  async listForInitiative(viewer: Viewer, initiativeId: string) {
+    await assertVisible(this.db, viewer, initiativeId);
     return this.db
       .select()
       .from(edges)
@@ -130,6 +132,9 @@ export class EdgesService {
     }
     const type = dto.type as EdgeType;
     const pair = await this.loadPair(dto.fromInitiativeId, dto.toInitiativeId);
+    if (!canSee(user, pair.from) || !canSee(user, pair.to)) {
+      throw new NotFoundException("Both initiatives must exist");
+    }
     // "related" has no direction: store it one way so a pair can't have it twice.
     const { from, to } =
       type === "related" && pair.from.id > pair.to.id ? { from: pair.to, to: pair.from } : pair;
@@ -165,12 +170,16 @@ export class EdgesService {
     }
 
     const [row] = await this.db
-      .insert(edges)
-      .values({ fromInitiativeId: from.id, toInitiativeId: to.id, type, createdBy: user.id })
-      .returning()
-      .catch((err: { code?: string }) => {
+      .transaction(async (tx) => {
+        await lockShared(tx, [from.id, to.id]);
+        return tx
+          .insert(edges)
+          .values({ fromInitiativeId: from.id, toInitiativeId: to.id, type, createdBy: user.id })
+          .returning();
+      })
+      .catch((err: unknown) => {
         // Two people relating the same pair at once: the unique index decides.
-        if (err.code === "23505") throw new ConflictException("These two are already related");
+        if (isUniqueViolation(err)) throw new ConflictException("These two are already related");
         throw err;
       });
 

@@ -7,12 +7,24 @@ import { LlmSettingsService } from "../llm/llm-settings.service";
 import { embeddingKey } from "../llm/llm-settings.schema";
 import { EMBEDDING_QUEUE_TOKEN, TLDR_QUEUE_TOKEN } from "./queue.module";
 import { EMBED_BATCH_SIZE } from "../llm/llm.service";
-import { chunk, type GenerateEmbeddingJob, type GenerateTldrJob } from "./jobs.constants";
+import {
+  JOB_RETRY,
+  chunk,
+  type GenerateEmbeddingJob,
+  type GenerateTldrJob,
+} from "./jobs.constants";
 
 /** Ids read per query while backfilling, so a million rows never sit in one result. */
 export const BACKFILL_PAGE = 10_000;
 
-const TLDR_JOB = { delay: 2000, removeOnComplete: true, removeOnFail: 100 } as const;
+// A finished or failed job must not linger: its id would block the next one.
+const TLDR_JOB = {
+  ...JOB_RETRY,
+  delay: 2000,
+  removeOnComplete: true,
+  removeOnFail: true,
+} as const;
+const EMBEDDING_JOB = { ...JOB_RETRY, removeOnComplete: 100, removeOnFail: 100 } as const;
 
 @Injectable()
 export class JobsService {
@@ -48,7 +60,7 @@ export class JobsService {
    */
   enqueueEmbedding(initiativeId: string): void {
     this.embeddingQueue
-      .add("generate", { initiativeId }, { removeOnComplete: 100, removeOnFail: 100 })
+      .add("generate", { initiativeId }, EMBEDDING_JOB)
       .catch((err: Error) => this.logger.error(`Failed to enqueue embedding job: ${err.message}`));
   }
 
@@ -96,16 +108,22 @@ export class JobsService {
         chunk(ids, EMBED_BATCH_SIZE).map((initiativeIds) => ({
           name: "generate",
           data: { initiativeIds },
-          opts: { removeOnComplete: 100, removeOnFail: 100 },
+          opts: EMBEDDING_JOB,
         })),
       )
       .catch((err: Error) => this.logger.error(`Failed to enqueue embedding jobs: ${err.message}`));
   }
 
-  /** Live initiatives without a TL;DR yet (seed data, or written before AI was connected). */
+  /**
+   * Live initiatives without a TL;DR (seed data, or written before AI was
+   * connected) or whose last rewrite failed for good (no tldrSource).
+   */
   async backfillTldrs(): Promise<number> {
     const queued = await this.eachPage(
-      and(isNull(initiatives.tldr), isNull(initiatives.mergedIntoId)),
+      and(
+        or(isNull(initiatives.tldr), isNull(initiatives.tldrSource)),
+        isNull(initiatives.mergedIntoId),
+      ),
       (ids) =>
         this.tldrQueue
           .addBulk(
@@ -143,6 +161,21 @@ export class JobsService {
    */
   async reindexAll(): Promise<number> {
     return this.backfillEmbeddings();
+  }
+
+  /**
+   * Pick up what earlier jobs gave up on: an outage longer than their
+   * retries, or Redis being down when something was saved. Skipped while
+   * there's still work queued, which would only be queued twice.
+   */
+  async sweep(): Promise<void> {
+    const busy = async (queue: Queue, ownJobs: number) => {
+      const counts = await queue.getJobCounts("waiting", "active", "delayed", "prioritized");
+      return Object.values(counts).reduce((a, b) => a + b, 0) > ownJobs;
+    };
+    // The sweep itself is active, and its next run is waiting its turn.
+    if (!(await busy(this.embeddingQueue, 2))) await this.backfillEmbeddings();
+    if (!(await busy(this.tldrQueue, 0))) await this.backfillTldrs();
   }
 
   async indexingProgress() {

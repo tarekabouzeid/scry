@@ -26,4 +26,6 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out/api ./
 EXPOSE 3001
+# The numeric uid of "node", so Kubernetes can check it isn't root.
+USER 1000
 CMD ["node", "dist/main.js"]

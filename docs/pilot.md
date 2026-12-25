@@ -53,7 +53,7 @@ different address than `NEXT_PUBLIC_API_URL`.
 
 ```bash
 docker compose -f infra/docker/docker-compose.prod.yml up -d --build
-curl -s https://api.scry.example.com/health
+curl -s https://api.scry.example.com/health/ready   # "status":"ok" once the database is up
 ```
 
 Migrations run automatically on every start. Postgres and Valkey aren't

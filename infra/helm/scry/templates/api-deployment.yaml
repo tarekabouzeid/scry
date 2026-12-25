@@ -17,20 +17,24 @@ spec:
         {{- include "scry.labels" . | nindent 8 }}
         app.kubernetes.io/component: api
     spec:
+      securityContext:
+        {{- include "scry.podSecurity" . | nindent 8 }}
+        runAsUser: 1000
       containers:
         - name: api
           image: "{{ .Values.image.registry }}/scry-api:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: {{ .Values.api.port }}
+          securityContext:
+            {{- include "scry.containerSecurity" . | nindent 12 }}
           envFrom:
-            - configMapRef:
-                name: {{ include "scry.fullname" . }}-config
-            - secretRef:
-                name: {{ include "scry.secretName" . }}
+            {{- include "scry.apiEnvFrom" . | nindent 12 }}
+          # Not ready while the database is out of reach; restarting the
+          # api wouldn't help, so liveness only checks the process.
           readinessProbe:
             httpGet:
-              path: /health
+              path: /health/ready
               port: {{ .Values.api.port }}
             initialDelaySeconds: 5
           livenessProbe:

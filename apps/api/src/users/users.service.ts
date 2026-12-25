@@ -5,7 +5,20 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { and, count, eq, isNull, ne } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  getTableColumns,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
+import { isUUID } from "class-validator";
 import {
   oauthCodes,
   oauthGrants,
@@ -17,6 +30,8 @@ import {
 } from "@scry/db";
 import { DB } from "../db/db.module";
 import type { UpdateUserDto } from "./dto/update-user.dto";
+import type { ListUsersQueryDto } from "./dto/list-users.query.dto";
+import { escapeLike } from "../initiatives/list-query";
 import { AuditService, type AuditActor } from "../audit/audit.service";
 
 // What any signed-in user may see about a colleague: enough to name a
@@ -29,6 +44,22 @@ const directoryColumns = {
   teamId: users.teamId,
   teamAdmin: users.teamAdmin,
 };
+
+/** Where a page ended: the last person's name and id. */
+const encodeCursor = (last: { name: string; id: string }) =>
+  Buffer.from(JSON.stringify([last.name, last.id])).toString("base64url");
+
+function decodeCursor(raw: string): { name: string; id: string } {
+  try {
+    const [name, id] = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as unknown[];
+    if (typeof name === "string" && !name.includes("\u0000") && isUUID(id)) {
+      return { name, id: id as string };
+    }
+  } catch {
+    // Falls through: not one of ours.
+  }
+  throw new BadRequestException("That page link is out of date; start again");
+}
 
 @Injectable()
 export class UsersService {
@@ -43,11 +74,64 @@ export class UsersService {
     return row?.name ?? "a deleted team";
   }
 
-  async list(full: boolean) {
-    const query = full
-      ? this.db.select().from(users)
-      : this.db.select(directoryColumns).from(users);
-    return query.orderBy(users.name);
+  /** One page of people by name. `full` adds what only admins see. */
+  async list(query: ListUsersQueryDto, full: boolean) {
+    const limit = query.limit ?? 50;
+    const after = query.cursor ? decodeCursor(query.cursor) : null;
+    const pattern = query.search?.trim() ? `%${escapeLike(query.search.trim())}%` : undefined;
+    const rows = await this.db
+      .select(full ? getTableColumns(users) : directoryColumns)
+      .from(users)
+      .where(
+        and(
+          pattern
+            ? or(
+                ilike(users.name, pattern),
+                ilike(users.email, pattern),
+                inArray(
+                  users.teamId,
+                  this.db.select({ id: teams.id }).from(teams).where(ilike(teams.name, pattern)),
+                ),
+              )
+            : undefined,
+          query.teamId ? eq(users.teamId, query.teamId) : undefined,
+          query.inTeam ? isNotNull(users.teamId) : undefined,
+          after
+            ? sql`(${users.name}, ${users.id}) > (${after.name}, ${after.id}::uuid)`
+            : undefined,
+        ),
+      )
+      .orderBy(users.name, users.id)
+      .limit(limit + 1);
+    const items = rows.slice(0, limit);
+    return { items, nextCursor: rows.length > limit ? encodeCursor(items.at(-1)!) : null };
+  }
+
+  /** Several people by id (to put names to them), in the order asked; unknown ids are skipped. */
+  async lookup(ids: string[]) {
+    if (!ids.length) return [];
+    const rows = await this.db.select(directoryColumns).from(users).where(inArray(users.id, ids));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+  }
+
+  /** What the admin pages need to know about everyone, without loading everyone. */
+  async counts() {
+    const rows = await this.db
+      .select({
+        teamId: users.teamId,
+        n: count(),
+        admins: sql<number>`count(*) filter (where ${users.role} = 'admin')`.mapWith(Number),
+        active: sql<number>`count(*) filter (where ${users.deactivatedAt} is null)`.mapWith(Number),
+      })
+      .from(users)
+      .groupBy(users.teamId);
+    return {
+      total: rows.reduce((sum, r) => sum + r.n, 0),
+      admins: rows.reduce((sum, r) => sum + r.admins, 0),
+      withoutTeam: rows.find((r) => r.teamId === null)?.active ?? 0,
+      perTeam: Object.fromEntries(rows.flatMap((r) => (r.teamId ? [[r.teamId, r.n]] : []))),
+    };
   }
 
   async getOrThrow(id: string) {
@@ -81,6 +165,13 @@ export class UsersService {
       }
     }
     const teamId = dto.teamId !== undefined ? dto.teamId : existing.teamId;
+    if (dto.teamId && dto.teamId !== existing.teamId) {
+      const [team] = await this.db
+        .select({ id: teams.id })
+        .from(teams)
+        .where(eq(teams.id, dto.teamId));
+      if (!team) throw new BadRequestException("Team not found");
+    }
     if (dto.teamAdmin && !teamId) {
       throw new BadRequestException("Only someone in a team can be its team admin");
     }

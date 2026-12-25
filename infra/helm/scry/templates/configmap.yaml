@@ -16,9 +16,6 @@ data:
   NEXT_PUBLIC_API_URL: "http://localhost:3001"
   WEB_ORIGIN: "http://localhost:3000"
   {{- end }}
-  {{- if .Values.postgres.enabled }}
-  DATABASE_URL: {{ printf "postgres://scry:scry@%s-scry-postgres:5432/scry" .Release.Name | quote }}
-  {{- end }}
   {{- if .Values.redis.enabled }}
   REDIS_URL: {{ printf "redis://%s-scry-redis:6379" .Release.Name | quote }}
   {{- end }}

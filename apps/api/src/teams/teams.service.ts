@@ -6,8 +6,16 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { and, asc, count, eq, isNull, ne } from "drizzle-orm";
-import { initiatives, subscriptions, teamJoinRequests, teams, users, type Db } from "@scry/db";
+import { and, asc, count, eq, inArray, isNull, ne } from "drizzle-orm";
+import {
+  initiativeSignals,
+  initiatives,
+  subscriptions,
+  teamJoinRequests,
+  teams,
+  users,
+  type Db,
+} from "@scry/db";
 import type { AuthenticatedUser } from "../auth/types";
 import { DB } from "../db/db.module";
 import type { CreateTeamDto } from "./dto/create-team.dto";
@@ -246,6 +254,31 @@ export class TeamsService {
       await tx
         .delete(subscriptions)
         .where(and(eq(subscriptions.targetType, "team"), eq(subscriptions.targetValue, sourceId)));
+      // What the merged team asked for is now the target's demand, except for
+      // work that's now their own: a team doesn't ask itself.
+      await tx
+        .update(initiativeSignals)
+        .set({ teamId: targetId })
+        .where(eq(initiativeSignals.teamId, sourceId));
+      await tx
+        .delete(initiativeSignals)
+        .where(
+          and(
+            eq(initiativeSignals.teamId, targetId),
+            inArray(
+              initiativeSignals.initiativeId,
+              tx
+                .select({ id: initiatives.id })
+                .from(initiatives)
+                .where(eq(initiatives.teamId, targetId)),
+            ),
+          ),
+        );
+      // People waiting to join it now wait for the target team's admins.
+      await tx
+        .update(teamJoinRequests)
+        .set({ teamId: targetId })
+        .where(eq(teamJoinRequests.teamId, sourceId));
       await tx.delete(teams).where(eq(teams.id, sourceId));
       return { users: movedUsers.length, initiatives: movedInitiatives.length };
     });

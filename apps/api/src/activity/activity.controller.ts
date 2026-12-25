@@ -29,13 +29,13 @@ export class ActivityController {
   ) {}
 
   @Get("initiatives/:id/activity")
-  listActivity(@Param("id", ParseUUIDPipe) id: string) {
-    return this.activity.list(id);
+  listActivity(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.activity.list(user, id);
   }
 
   @Get("initiatives/:id/comments")
-  listComments(@Param("id", ParseUUIDPipe) id: string) {
-    return this.comments.list(id);
+  listComments(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.comments.list(user, id);
   }
 
   @Post("initiatives/:id/comments")

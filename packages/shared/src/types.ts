@@ -40,6 +40,30 @@ export interface User {
   updatedAt: string;
 }
 
+/** What anyone signed in sees about a colleague. */
+export type DirectoryUser = Pick<User, "id" | "name" | "email" | "teamId" | "teamAdmin">;
+
+/** One page of people, by name. Admins get every field. */
+export interface UserPage {
+  items: User[];
+  nextCursor: string | null;
+}
+
+export interface UserCounts {
+  total: number;
+  admins: number;
+  /** Active people without a team. */
+  withoutTeam: number;
+  perTeam: Record<string, number>;
+}
+
+export interface UserPreferences {
+  /** Email me my notifications as they arrive. */
+  emailNotifications: boolean;
+  /** False when Scry has no SMTP server to send with. */
+  emailAvailable: boolean;
+}
+
 /** The org units and countries a team can be filed under (set in the api's environment). */
 export interface TeamOptions {
   orgUnits: string[];
@@ -101,6 +125,8 @@ export interface Initiative {
   externalLink: string | null;
   /** Why it's on hold, in the owner's words (only while on hold). */
   holdReason?: string | null;
+  /** Only the owning team, its submitter and contact, and admins see it. */
+  restricted?: boolean;
   createdAt: string;
   updatedAt: string;
   /** False until the async embedding job runs — not yet findable by semantic search. */

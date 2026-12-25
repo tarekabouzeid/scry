@@ -41,7 +41,7 @@ export class SearchController {
   similar(@CurrentUser() user: AuthenticatedUser, @Query("q") q: string) {
     const text = (q ?? "").trim();
     if (text.length < 12) throw new BadRequestException("Describe the idea in a few more words");
-    return this.search.similarTo(text.slice(0, 4000), { id: user.id, email: user.email });
+    return this.search.similarTo(user, text.slice(0, 4000));
   }
 
   @Get()
@@ -52,7 +52,7 @@ export class SearchController {
     @Query("expandHops") expandHops?: string,
   ) {
     const params = parseParams(q, topK, expandHops);
-    return this.search.hybridSearch(params.query, params.topK, params.expandHops, user);
+    return this.search.hybridSearch(user, params.query, params.topK, params.expandHops);
   }
 
   /**
@@ -69,6 +69,6 @@ export class SearchController {
     @Query("expandHops") expandHops?: string,
   ): Observable<MessageEvent> {
     const params = parseParams(q, topK, expandHops);
-    return this.search.hybridSearchStream(params.query, params.topK, params.expandHops, user);
+    return this.search.hybridSearchStream(user, params.query, params.topK, params.expandHops);
   }
 }

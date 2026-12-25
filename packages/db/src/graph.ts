@@ -171,7 +171,8 @@ export async function neighbourhood(
 // The graph view opens on the whole organisation as one circle per team,
 // with a line per pair of teams whose work is related. Zooming in on a team
 // loads its initiatives (`teamGraph`), so the browser only ever holds what's
-// on screen. Merged initiatives are left out: they live on in their target.
+// on screen. Merged initiatives are left out (they live on in their target),
+// and so are restricted ones, for everyone: it's a view the organisation shares.
 
 export interface TeamMapTeam {
   id: string;
@@ -197,7 +198,7 @@ export async function teamMap(db: Db): Promise<{ teams: TeamMapTeam[]; links: Te
   const [counts, ends] = await Promise.all([
     db.execute<{ team_id: string; status: string; count: number }>(sql`
       select team_id, status, count(*)::int as count
-      from initiatives where merged_into_id is null
+      from initiatives where merged_into_id is null and not restricted
       group by team_id, status`),
     // Both aggregates from one pass over the edges, each end found by its
     // key (a plain "id in (edge ends)" makes the planner scan every initiative).
@@ -301,7 +302,11 @@ export async function teamGraph(
     status: initiatives.status,
     teamId: initiatives.teamId,
   };
-  const ofTeam = and(eq(initiatives.teamId, teamId), sql`${initiatives.mergedIntoId} is null`);
+  const ofTeam = and(
+    eq(initiatives.teamId, teamId),
+    sql`${initiatives.mergedIntoId} is null`,
+    eq(initiatives.restricted, false),
+  );
   const hasEdge = or(
     exists(
       db

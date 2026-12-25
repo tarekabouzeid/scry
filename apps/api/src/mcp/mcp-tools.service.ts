@@ -54,11 +54,11 @@ export class McpToolsService {
       case "check_idea":
         return this.checkIdea(user, parse.check_idea(args));
       case "get_initiative":
-        return this.getInitiative(parse.get_initiative(args));
+        return this.getInitiative(user, parse.get_initiative(args));
       case "list_initiatives":
-        return this.listInitiatives(parse.list_initiatives(args));
+        return this.listInitiatives(user, parse.list_initiatives(args));
       case "list_teams":
-        return this.listTeams();
+        return this.listTeams(user);
       case "portfolio_brief":
         return this.brief(parse.portfolio_brief(args));
       default:
@@ -101,10 +101,7 @@ export class McpToolsService {
   ): Promise<ToolOutput> {
     const teamName = await this.teamNames();
     if (await this.llm.isConfigured()) {
-      const results = await this.search.hybridSearch(query, limit, 1, {
-        id: user.id,
-        email: user.email,
-      });
+      const results = await this.search.hybridSearch(user, query, limit, 1);
       const kept = results.filter((r) => !r.initiative.mergedIntoId).slice(0, limit);
       return {
         data: {
@@ -121,7 +118,7 @@ export class McpToolsService {
       };
     }
     // Everything works without AI: fall back to the list's word search.
-    const page = await this.initiatives.list({ search: query, unmerged: true, limit });
+    const page = await this.initiatives.list(user, { search: query, unmerged: true, limit });
     return {
       data: {
         mode: "keywords",
@@ -142,7 +139,7 @@ export class McpToolsService {
       );
     }
     const teamName = await this.teamNames();
-    const matches = await this.search.similarTo(description, { id: user.id, email: user.email });
+    const matches = await this.search.similarTo(user, description);
     return {
       data: {
         matches: matches.map((m) => ({
@@ -158,18 +155,21 @@ export class McpToolsService {
     };
   }
 
-  private async getInitiative({ id }: { id: string }): Promise<ToolOutput> {
+  private async getInitiative(
+    user: AuthenticatedUser,
+    { id }: { id: string },
+  ): Promise<ToolOutput> {
     let row: Row;
     try {
-      row = await this.initiatives.getOrThrow(id);
+      row = await this.initiatives.getOrThrow(user, id);
     } catch (err) {
       if (err instanceof NotFoundException) throw new ToolError(`No initiative has id ${id}`);
       throw err;
     }
     const [teamName, edgeRows, signals, overlapRows] = await Promise.all([
       this.teamNames(),
-      this.edges.listForInitiative(id),
-      this.signals.list(id),
+      this.edges.listForInitiative(user, id),
+      this.signals.list(user, id),
       this.overlaps.listOpenFor([id]),
     ]);
     const otherIds = [
@@ -178,7 +178,7 @@ export class McpToolsService {
         ...overlapRows.map((o) => (o.initiativeAId === id ? o.initiativeBId : o.initiativeAId)),
       ]),
     ];
-    const others = otherIds.length ? await this.initiatives.lookup(otherIds.join(",")) : [];
+    const others = otherIds.length ? await this.initiatives.lookup(user, otherIds.join(",")) : [];
     const other = new Map(others.map((o) => [o.id, o]));
     const people = await this.db
       .select({ id: users.id, name: users.name, email: users.email })
@@ -226,13 +226,16 @@ export class McpToolsService {
     };
   }
 
-  private async listInitiatives(q: ReturnType<typeof parse.list_initiatives>): Promise<ToolOutput> {
+  private async listInitiatives(
+    user: AuthenticatedUser,
+    q: ReturnType<typeof parse.list_initiatives>,
+  ): Promise<ToolOutput> {
     const teamRows = await this.teams.list(true);
     const teamName = new Map(teamRows.map((t) => [t.id, t.name]));
     const teamId = q.team ? findTeam(teamRows, q.team).id : undefined;
     let page;
     try {
-      page = await this.initiatives.list({
+      page = await this.initiatives.list(user, {
         teamId,
         status: q.status,
         tag: q.tag,
@@ -255,10 +258,10 @@ export class McpToolsService {
     };
   }
 
-  private async listTeams(): Promise<ToolOutput> {
+  private async listTeams(user: AuthenticatedUser): Promise<ToolOutput> {
     const [teamRows, counts] = await Promise.all([
       this.teams.list(),
-      this.initiatives.counts({ groupBy: "team", unmerged: true }),
+      this.initiatives.counts(user, { groupBy: "team", unmerged: true }),
     ]);
     const count = new Map(counts.map((c) => [c.key, c.count]));
     return {

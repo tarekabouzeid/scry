@@ -38,12 +38,16 @@ export class EdgesController {
    */
   @Get("graph/neighbourhood")
   neighbourhood(
+    @CurrentUser() user: AuthenticatedUser,
     @Query("initiativeId") initiativeId?: string,
     @Query("teamId") teamId?: string,
     @Query("hops") hops?: string,
     @Query("limit") limit?: string,
   ) {
-    return this.edges.neighbourhood(parseNeighbourhoodQuery({ initiativeId, teamId, hops, limit }));
+    return this.edges.neighbourhood(
+      user,
+      parseNeighbourhoodQuery({ initiativeId, teamId, hops, limit }),
+    );
   }
 
   /** The organisation as a map: every team with work, and how their work connects. */
@@ -59,8 +63,11 @@ export class EdgesController {
   }
 
   @Get("initiatives/:id/edges")
-  listForInitiative(@Param("id", ParseUUIDPipe) id: string) {
-    return this.edges.listForInitiative(id);
+  listForInitiative(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.edges.listForInitiative(user, id);
   }
 
   @Post("edges")

@@ -974,6 +974,7 @@ JWT_AUDIENCE=${auth.audience || "litellm"}`}
         description="Send who asked with each request (the OpenAI “user” field), so your gateway can attribute spend and apply per-user limits."
       >
         <Select
+          aria-label="Who asked, as sent to your gateway"
           value={draft.userTracking}
           onChange={(e) =>
             setDraft((d) => ({ ...d, userTracking: e.target.value as LlmSettings["userTracking"] }))

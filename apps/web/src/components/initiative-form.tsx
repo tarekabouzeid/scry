@@ -12,7 +12,15 @@ import {
 } from "@scry/shared";
 import type { InitiativeInput } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useLlmStatus, useTagsInUse, useTeams, useUsers } from "@/lib/queries";
+import {
+  useLlmStatus,
+  useTagsInUse,
+  useTeamPeople,
+  useTeams,
+  useUserPages,
+  useUsersById,
+} from "@/lib/queries";
+import { useDebounced } from "@/lib/use-debounced";
 import { STATUS_META, TIER_LABEL } from "@/lib/format";
 import { Dialog } from "./ui/dialog";
 import { Field, TagInput, Textarea } from "./ui/form";
@@ -37,6 +45,7 @@ interface FormState {
   tags: string[];
   externalLink: string;
   holdReason: string;
+  restricted: boolean;
 }
 
 function toState(
@@ -55,6 +64,7 @@ function toState(
     tags: initial?.tags ?? [],
     externalLink: initial?.externalLink ?? "",
     holdReason: initial?.holdReason ?? "",
+    restricted: initial?.restricted ?? false,
   };
 }
 
@@ -106,7 +116,6 @@ export function InitiativeFormDialog({
   canChangeTeam?: boolean;
 }) {
   const { data: teams } = useTeams();
-  const { data: users } = useUsers();
   const { data: tagsInUse } = useTagsInUse();
   const [state, setState] = useState(() => toState(initial, defaults));
   const [touched, setTouched] = useState(false);
@@ -138,14 +147,18 @@ export function InitiativeFormDialog({
   // The contact must be on the owning team (or you). A contact saved before
   // that rule stays listed so an edit doesn't silently change it.
   const savedContact = initial?.contactPerson;
+  const { data: teammates } = useTeamPeople(state.teamId, { enabled: open && !canChangeTeam });
+  const personOf = useUsersById(open ? [defaults.userId, savedContact] : []);
   const contactOptions = useMemo(
     () =>
-      (users ?? [])
-        .filter(
-          (u) => u.teamId === state.teamId || u.id === defaults.userId || u.id === savedContact,
-        )
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [users, state.teamId, defaults.userId, savedContact],
+      [
+        ...new Map(
+          [...(teammates ?? []), personOf(defaults.userId), personOf(savedContact)]
+            .filter((u) => u !== undefined)
+            .map((u) => [u.id, u]),
+        ).values(),
+      ].sort((a, b) => a.name.localeCompare(b.name)),
+    [teammates, personOf, defaults.userId, savedContact],
   );
 
   // A new initiative can't start out cancelled (an existing one keeps its status).
@@ -173,6 +186,7 @@ export function InitiativeFormDialog({
         targetDate: state.targetDate || (mode === "edit" ? null : undefined),
         externalLink: state.externalLink.trim() || (mode === "edit" ? null : undefined),
         holdReason: state.status === "on_hold" ? state.holdReason.trim() || null : null,
+        restricted: state.restricted,
       };
       await onSubmit(input);
       onClose();
@@ -191,7 +205,7 @@ export function InitiativeFormDialog({
         : "New initiative";
   const description =
     mode === "register"
-      ? "Check the details before saving. Every team will be able to see it."
+      ? "Check the details before saving. Every team will be able to see it, unless you restrict it."
       : mode === "create"
         ? "Make it visible to every team, so overlapping work gets caught early."
         : undefined;
@@ -460,6 +474,23 @@ export function InitiativeFormDialog({
           />
         </Field>
 
+        <label className="flex items-start gap-2.5 text-sm text-foreground sm:col-span-2">
+          <input
+            type="checkbox"
+            checked={state.restricted}
+            onChange={(e) => set("restricted", e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-[rgb(var(--accent))]"
+          />
+          <span>
+            {canChangeTeam ? "Only the owning team can see this" : "Only my team can see this"}
+            <span className="mt-0.5 block text-xs text-subtle">
+              {state.restricted
+                ? "Admins can too. Other teams won't find it, and it won't be checked for duplicates or appear in the brief or the graph."
+                : "For work that isn't ready to share."}
+            </span>
+          </span>
+        </label>
+
         {error && <ErrorNote className="sm:col-span-2">{error}</ErrorNote>}
         {/* Enter in a single-line field submits. */}
         <button type="submit" className="hidden" />
@@ -486,23 +517,18 @@ function OwnerPicker({
   value: string;
   onChange: (user: { id: string; teamId: string | null }) => void;
 }) {
-  const { data: users } = useUsers();
   const { data: teams } = useTeams();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const { data: found } = useUserPages({
+    search: useDebounced(query.trim()),
+    inTeam: true,
+    limit: 8,
+  });
+  const owner = useUsersById([value])(value);
   const teamName = (id: string | null) => teams?.find((t) => t.id === id)?.name;
-  const selected = users?.find((u) => u.id === value && u.teamId);
-  const q = query.trim().toLowerCase();
-  const matches = (users ?? [])
-    .filter((u) => u.teamId)
-    .filter(
-      (u) =>
-        !q ||
-        u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        (teamName(u.teamId) ?? "").toLowerCase().includes(q),
-    )
-    .slice(0, 8);
+  const selected = owner?.teamId ? owner : undefined;
+  const matches = found?.pages[0]?.items ?? [];
   return (
     <div className="relative">
       <Input
@@ -549,7 +575,7 @@ function OwnerPicker({
               <span className="truncate text-xs text-subtle">{teamName(u.teamId)}</span>
             </li>
           ))}
-          {matches.length === 0 && (
+          {found && matches.length === 0 && (
             <li className="px-2 py-1.5 text-xs text-subtle">Nobody in a team matches.</li>
           )}
         </ul>

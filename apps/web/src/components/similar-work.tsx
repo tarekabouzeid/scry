@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, ExternalLink, Layers } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useLlmStatus, useTeamLookup, useUserLookup } from "@/lib/queries";
+import { useLlmStatus, useTeamLookup, useUsersById } from "@/lib/queries";
 import { STATUS_META } from "@/lib/format";
 import { linkTo } from "@/lib/url-state";
 import { Avatar } from "./ui/avatar";
@@ -28,7 +28,6 @@ function useSettled(value: string, ms = 800) {
 export function SimilarWork({ title, summary }: { title: string; summary: string }) {
   const { data: llm } = useLlmStatus();
   const teamOf = useTeamLookup();
-  const userOf = useUserLookup();
   const text = useSettled(`${title.trim()}\n${summary.trim()}`.trim());
   const enough = text.length >= 12;
   const { data, isFetching, isError } = useQuery({
@@ -38,6 +37,7 @@ export function SimilarWork({ title, summary }: { title: string; summary: string
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
+  const userOf = useUsersById((data ?? []).map((m) => m.initiative.contactPerson));
 
   if (llm?.configured !== true || !enough || isError) return null;
   if (!data)

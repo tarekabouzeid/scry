@@ -17,15 +17,30 @@ spec:
         {{- include "scry.labels" . | nindent 8 }}
         app.kubernetes.io/component: web
     spec:
+      securityContext:
+        {{- include "scry.podSecurity" . | nindent 8 }}
+        runAsUser: 1000
       containers:
         - name: web
           image: "{{ .Values.image.registry }}/scry-web:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: {{ .Values.web.port }}
+          securityContext:
+            {{- include "scry.containerSecurity" . | nindent 12 }}
           envFrom:
             - configMapRef:
                 name: {{ include "scry.fullname" . }}-config
+          readinessProbe:
+            httpGet:
+              path: /
+              port: {{ .Values.web.port }}
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: {{ .Values.web.port }}
+            initialDelaySeconds: 15
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}
 ---

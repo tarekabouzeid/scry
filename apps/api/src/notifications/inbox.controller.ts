@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   UseGuards,
 } from "@nestjs/common";
@@ -14,6 +15,7 @@ import { SessionAuthGuard } from "../auth/guards/session-auth.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { AuthenticatedUser } from "../auth/types";
 import { NotificationsService } from "./notifications.service";
+import { PreferencesDto } from "./dto/preferences.dto";
 import { SubscribeDto } from "./dto/subscribe.dto";
 
 /** The signed-in user's own inbox and subscriptions. */
@@ -26,7 +28,7 @@ export class InboxController {
 
   @Get("me/notifications")
   inbox(@CurrentUser() user: AuthenticatedUser) {
-    return this.notifications.inbox(user.id);
+    return this.notifications.inbox(user);
   }
 
   @Post("me/notifications/read")
@@ -41,6 +43,17 @@ export class InboxController {
     await this.notifications.markRead(user.id, id);
   }
 
+  /** How they want to hear about things; `emailAvailable` is false without an SMTP server. */
+  @Get("me/preferences")
+  preferences(@CurrentUser() user: AuthenticatedUser) {
+    return this.notifications.preferences(user.id);
+  }
+
+  @Patch("me/preferences")
+  updatePreferences(@CurrentUser() user: AuthenticatedUser, @Body() dto: PreferencesDto) {
+    return this.notifications.updatePreferences(user.id, dto);
+  }
+
   @Get("me/subscriptions")
   subscriptions(@CurrentUser() user: AuthenticatedUser) {
     return this.notifications.listSubscriptions(user.id);
@@ -48,7 +61,7 @@ export class InboxController {
 
   @Post("me/subscriptions")
   subscribe(@CurrentUser() user: AuthenticatedUser, @Body() dto: SubscribeDto) {
-    return this.notifications.subscribe(user.id, dto.targetType, dto.targetValue);
+    return this.notifications.subscribe(user, dto.targetType, dto.targetValue);
   }
 
   @Delete("me/subscriptions/:id")

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import {
+  Info,
   Check,
   Crosshair,
   Loader2,
@@ -280,6 +281,7 @@ export function GraphView({
   const { url, navigate } = useWorkspace();
   const [containerRef, size] = useElementSize<HTMLDivElement>();
   const graphRef = useRef<GraphHandle | undefined>(undefined);
+  const [keyOpen, setKeyOpen] = useState(false);
   const [graphReady, setGraphReady] = useState(false);
   const markReady = useCallback(() => setGraphReady(true), []);
   const palette = usePalette();
@@ -1265,34 +1267,49 @@ export function GraphView({
         </p>
       )}
 
-      <div className="absolute bottom-4 left-4 z-10 rounded-xl border border-border bg-surface/85 p-3 text-[11px] shadow-pop backdrop-blur-md">
-        <p className="mb-2 font-medium uppercase tracking-wider text-subtle">Status</p>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-          {(
-            Object.entries(STATUS_META) as [
-              InitiativeStatus,
-              (typeof STATUS_META)[InitiativeStatus],
-            ][]
-          ).map(([id, meta]) => (
-            <span key={id} className="flex items-center gap-1.5 text-muted">
-              <span className="h-2 w-2 rounded-full" style={{ background: meta.hex }} />
-              {meta.label}
-            </span>
-          ))}
+      <div className="absolute bottom-4 left-4 z-10 rounded-xl border border-border bg-surface/85 text-[11px] shadow-pop backdrop-blur-md">
+        {/* On a phone it would cover a third of the map, so it opens on demand. */}
+        <button
+          type="button"
+          aria-expanded={keyOpen}
+          aria-controls="graph-key"
+          onClick={() => setKeyOpen((o) => !o)}
+          className="focus-ring flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs text-muted sm:hidden"
+        >
+          <Info className="h-3.5 w-3.5" />
+          Key
+        </button>
+        <div id="graph-key" className={cn("p-3 max-sm:pt-1", !keyOpen && "max-sm:hidden")}>
+          <p className="mb-2 font-medium uppercase tracking-wider text-subtle">Status</p>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+            {(
+              Object.entries(STATUS_META) as [
+                InitiativeStatus,
+                (typeof STATUS_META)[InitiativeStatus],
+              ][]
+            ).map(([id, meta]) => (
+              <span key={id} className="flex items-center gap-1.5 text-muted">
+                <span className="h-2 w-2 rounded-full" style={{ background: meta.hex }} />
+                {meta.label}
+              </span>
+            ))}
+          </div>
+          <p className="mb-2 mt-3 font-medium uppercase tracking-wider text-subtle">
+            Relationships
+          </p>
+          <div className="flex flex-col gap-1">
+            {Object.entries(EDGE_LABEL).map(([id, meta]) => (
+              <span key={id} className="flex items-center gap-1.5 text-muted">
+                <span className="h-0.5 w-4 rounded-full" style={{ background: meta.hex }} />
+                {meta.outgoing}
+              </span>
+            ))}
+          </div>
+          <p className="mt-3 flex items-center gap-1.5 text-muted">
+            <span className="h-3 w-3 rounded-full border border-border-strong" />A team, sized by
+            its work
+          </p>
         </div>
-        <p className="mb-2 mt-3 font-medium uppercase tracking-wider text-subtle">Relationships</p>
-        <div className="flex flex-col gap-1">
-          {Object.entries(EDGE_LABEL).map(([id, meta]) => (
-            <span key={id} className="flex items-center gap-1.5 text-muted">
-              <span className="h-0.5 w-4 rounded-full" style={{ background: meta.hex }} />
-              {meta.outgoing}
-            </span>
-          ))}
-        </div>
-        <p className="mt-3 flex items-center gap-1.5 text-muted">
-          <span className="h-3 w-3 rounded-full border border-border-strong" />A team, sized by its
-          work
-        </p>
       </div>
 
       <div className="absolute bottom-4 right-4 z-10 flex flex-col overflow-hidden rounded-xl border border-border bg-surface/85 shadow-pop backdrop-blur-md">

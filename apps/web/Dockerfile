@@ -25,9 +25,12 @@ RUN pnpm --filter @scry/shared build \
 FROM node:24-trixie-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build /repo/apps/web/.next/standalone ./
-COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
+# Next writes its cache under .next, so the runtime user owns it.
+COPY --from=build --chown=1000:1000 /repo/apps/web/.next/standalone ./
+COPY --from=build --chown=1000:1000 /repo/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build /repo/apps/web/public ./apps/web/public
 EXPOSE 3000
 ENV PORT=3000
+# The numeric uid of "node", so Kubernetes can check it isn't root.
+USER 1000
 CMD ["node", "apps/web/server.js"]

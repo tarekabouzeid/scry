@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   PauseCircle,
   HandHeart,
+  Lock,
   ArrowDown,
   ArrowUp,
   ChevronsUpDown,
@@ -234,6 +235,9 @@ export function InitiativeTable() {
                       {i.signalTeams}
                     </span>
                   )}
+                  {i.restricted && (
+                    <Lock className="h-3 w-3 shrink-0 text-subtle" aria-label="Restricted" />
+                  )}
                   {i.mergedIntoId && (
                     <span className="shrink-0 rounded-full bg-elevated px-1.5 text-[10px] font-medium text-subtle">
                       Merged
@@ -398,6 +402,7 @@ export function InitiativeTable() {
         />
         <Select
           filter
+          aria-label="Team"
           icon={<Users className="h-3.5 w-3.5" />}
           value={teamId}
           onChange={(e) => setFilter({ team: e.target.value })}
@@ -411,6 +416,7 @@ export function InitiativeTable() {
         </Select>
         <Select
           filter
+          aria-label="Status"
           icon={<CircleDot className="h-3.5 w-3.5" />}
           value={status}
           onChange={(e) => setFilter({ status: e.target.value })}
@@ -424,6 +430,7 @@ export function InitiativeTable() {
         </Select>
         <Select
           filter
+          aria-label="Tier"
           icon={<Target className="h-3.5 w-3.5" />}
           value={tier}
           onChange={(e) => setFilter({ tier: e.target.value })}

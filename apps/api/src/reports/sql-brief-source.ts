@@ -33,9 +33,9 @@ const date = (v: unknown) => new Date(Number(v));
 const OPEN = raw(`('idea', 'planned', 'in_progress', 'on_hold')`);
 const QUIET_STATUSES = raw(`('planned', 'in_progress')`);
 
-/** Counted in the brief: not merged away, not cancelled, owned by a team in scope. */
+/** Counted in the brief: not merged away, restricted or cancelled, owned by a team in scope. */
 const live = (i: string, q: BriefQuery) =>
-  sql`${raw(i)}.merged_into_id is null and ${raw(i)}.status <> 'cancelled' and ${raw(i)}.team_id = any(${uuids(q.scope)})`;
+  sql`${raw(i)}.merged_into_id is null and not ${raw(i)}.restricted and ${raw(i)}.status <> 'cancelled' and ${raw(i)}.team_id = any(${uuids(q.scope)})`;
 const inPeriod = (col: string, q: BriefQuery) =>
   q.since ? sql`${raw(col)} >= ${ts(q.since)}` : sql`true`;
 const goneQuiet = (i: string, q: BriefQuery) =>
@@ -432,7 +432,7 @@ export class SqlBriefSource implements BriefSource {
       )
       select ${ref("i")}, m.from_status, m.to_status, ${ms("m.created_at")} as at
       from last_move m join initiatives i on i.id = m.initiative_id
-      where i.merged_into_id is null and i.team_id = any(${uuids(q.scope)})
+      where i.merged_into_id is null and not i.restricted and i.team_id = any(${uuids(q.scope)})
         and i.status::text = m.to_status
         and (m.to_status = 'shipped'
           or (${stage("m.to_status", -1)} > ${stage("m.from_status", 99)} and m.to_status <> 'on_hold'))

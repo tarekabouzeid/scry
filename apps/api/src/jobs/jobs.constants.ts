@@ -12,6 +12,16 @@ export const DEFAULT_TLDR_CONCURRENCY = 4;
 /** TL;DRs started per second at most, across the worker: background polish mustn't flood the model. */
 export const TLDR_PER_SECOND = 5;
 
+/**
+ * AI endpoints go down and rate-limit. Try for about five minutes, then
+ * leave it to the sweep, which picks up whatever is still out of date.
+ */
+export const JOB_RETRY = { attempts: 7, backoff: { type: "exponential", delay: 5000 } } as const;
+
+/** The job, on the embedding queue, that queues anything earlier jobs gave up on. */
+export const SWEEP_JOB = "sweep";
+export const SWEEP_EVERY_MS = 15 * 60 * 1000;
+
 /** A positive whole number from the environment, or the default. */
 export function concurrencyFrom(value: string | undefined, fallback: number): number {
   const n = Number(value);

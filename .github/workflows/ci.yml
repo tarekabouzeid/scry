@@ -37,6 +37,41 @@ jobs:
       - name: Test
         run: pnpm test
 
+  audit:
+    # What ships, not dev tools: known high or critical vulnerabilities.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm audit --prod --audit-level high
+
+  images:
+    # Both images build, and don't run as root.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [api, web]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -f apps/${{ matrix.app }}/Dockerfile -t scry-${{ matrix.app }} .
+      - name: Doesn't run as root
+        run: test "$(docker run --rm --entrypoint id scry-${{ matrix.app }} -u)" = 1000
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: helm lint --strict infra/helm/scry
+      - name: Renders, with and without the bundled Postgres
+        run: |
+          helm template scry infra/helm/scry >/dev/null
+          helm template scry infra/helm/scry --set postgres.enabled=false --set redis.enabled=false \
+            --set existingSecret=mine --set ingress.enabled=true >/dev/null
+
   e2e:
     # The whole stack against the demo data: API suites (auth modes, security,
     # merging, streaming, audit) and browser suites. See tests/e2e/README.md.
