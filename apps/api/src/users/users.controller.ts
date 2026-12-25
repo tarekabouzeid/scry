@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Patch, UseGuards, ParseUUIDPipe } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { SessionAuthGuard } from "../auth/guards/session-auth.guard";
 import { AdminGuard } from "../auth/guards/admin.guard";
@@ -34,5 +44,28 @@ export class UsersController {
     @Body() dto: UpdateUserDto,
   ) {
     return this.users.update(user, id, dto);
+  }
+
+  /** Cut someone off: ends their sessions, API tokens and AI tools, and blocks sign-in. */
+  @Post(":id/deactivate")
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  deactivate(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.users.deactivate(user, id);
+  }
+
+  @Post(":id/reactivate")
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  reactivate(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.users.reactivate(user, id);
+  }
+
+  /** Sign someone out everywhere; their next sign-in links their account by email again. */
+  @Post(":id/reset-access")
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  resetAccess(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.users.resetAccess(user, id);
   }
 }

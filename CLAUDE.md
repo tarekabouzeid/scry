@@ -58,6 +58,10 @@ docs            User guide, demo and pilot guides, architecture diagrams, screen
 
 - `auth`: OIDC login (Authorization Code + PKCE), session cookie (HS256 JWT
   signed with `SESSION_SECRET`), personal access tokens (read or write).
+  People are matched on issuer + subject (`users.oidc_issuer` /
+  `oidc_subject`), never on email alone; an email only links an account that
+  has no identity yet or one from another issuer, and not if the provider
+  says it's unverified.
 - `initiatives`: CRUD, import, merge (`merge.service.ts`), "we need this
   too" signals (`signals.service.ts`), AI writing help (`assist.service.ts`).
   Only a flagged duplicate (an open overlap) can be merged; marking the
@@ -111,7 +115,7 @@ docs            User guide, demo and pilot guides, architecture diagrams, screen
   code with PKCE S256 → a 1-hour access token bound to `/mcp` (HS256 with a
   key derived from `SESSION_SECRET` per purpose, so it can never pass as a
   session) and a rotating 30-day refresh token (an `oauth_grants` row,
-  revocable). Read-only personal access tokens work too. Tools in
+  revocable; replaying a spent one more than 30 s later ends the grant). Read-only personal access tokens work too. Tools in
   `mcp-tools.ts` (definitions and argument parsing, unit-tested), run by
   `mcp-tools.service.ts` through the same services as the web app. Off until
   an admin turns it on (`app_settings`, audited); every call goes to
@@ -119,7 +123,9 @@ docs            User guide, demo and pilot guides, architecture diagrams, screen
 - `notifications`, `activity`, `audit`, `teams`, `users`, `onboarding`.
 - `common/permissions.ts`: who may edit/relate initiatives. The web app
   mirrors these rules (e.g. which board cards are draggable); change both.
-- `common/throttle.ts`: per-caller rate limits in Redis (fail open). Endpoints
+- `common/throttle.ts`: per-caller rate limits in Redis (fail open).
+  Endpoints open to anyone use `PublicAuthThrottle()`, counted by address:
+  the credential isn't checked yet, so it can't be the key. Endpoints
   that call a model use `LlmThrottle()`.
 
 ### Web app (`apps/web/src`)
@@ -370,6 +376,11 @@ team layout takes <100 ms for 300 teams (~0.8 s for 1,000), and it draws at
   People listed in `INITIAL_ADMIN_EMAILS` become admins on first sign-in
   (or again if the install has no admin left); nobody else ever does by
   signing in.
+  Admins also deactivate people who leave (Admin → People): sessions, API
+  tokens and AI tools end at once, team and admin rights go, their work
+  stays. "Reset" ends access the same way but lets them sign in again and
+  re-links their identity. Any new kind of credential must be ended in
+  `UsersService.endAccess()` and refused when `users.deactivated_at` is set.
 - **Team admin** (`users.team_admin`): runs their own team from the **Team**
   page. Lets in (or declines) people who ask to join, removes members, gives
   or takes team admin rights (a team with members keeps at least one), edits

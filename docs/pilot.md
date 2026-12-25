@@ -76,6 +76,9 @@ overlays: they ship well-known passwords.
 6. Optional: **Admin → AI tools → Turn on** to let people ask Scry from
    Claude, Cursor or VS Code (read only, as themselves). Decide first whether
    register data may go to those tools' AI providers.
+7. When someone leaves, **Admin → People → Deactivate** ends their access
+   at once. Blocking them at your identity provider alone doesn't: sessions
+   last up to 7 days and API tokens may never expire.
 
 ## 5. Backups
 

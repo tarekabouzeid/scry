@@ -245,8 +245,16 @@ erDiagram
     enum scope "read, write"
     timestamp expires_at
   }
+  users {
+    text email
+    text oidc_issuer
+    text oidc_subject "who they are at the IdP"
+    timestamp deactivated_at
+    timestamp sessions_valid_from
+  }
   oauth_grants {
     text refresh_token_hash
+    timestamp refresh_rotated_at "a later replay ends the grant"
     text scope "scry:read"
     timestamp revoked_at
   }

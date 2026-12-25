@@ -272,6 +272,9 @@ export const api = {
   listUsers: () => request<User[]>("/users"),
   updateUser: (id: string, dto: { teamId?: string | null; role?: UserRole; teamAdmin?: boolean }) =>
     request<User>(`/users/${id}`, { method: "PATCH", body: JSON.stringify(dto) }),
+  deactivateUser: (id: string) => request<User>(`/users/${id}/deactivate`, { method: "POST" }),
+  reactivateUser: (id: string) => request<User>(`/users/${id}/reactivate`, { method: "POST" }),
+  resetUserAccess: (id: string) => request<User>(`/users/${id}/reset-access`, { method: "POST" }),
   updateTeam: (id: string, dto: { name?: string; orgUnit?: string; country?: string }) =>
     request<Team>(`/teams/${id}`, { method: "PATCH", body: JSON.stringify(dto) }),
   mergeTeam: (id: string, intoTeamId: string) =>

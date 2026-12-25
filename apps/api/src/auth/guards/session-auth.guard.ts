@@ -15,6 +15,11 @@ export interface AuthedRequest extends Request {
   user?: AuthenticatedUser;
 }
 
+/** Whether a session issued at `iat` predates an admin ending this person's sessions. */
+function endedBefore(validFrom: Date | null, iat: number | undefined): boolean {
+  return validFrom !== null && (iat ?? 0) * 1000 < validFrom.getTime();
+}
+
 @Injectable()
 export class SessionAuthGuard implements CanActivate {
   constructor(
@@ -45,6 +50,9 @@ export class SessionAuthGuard implements CanActivate {
       if (!claims) throw new UnauthorizedException("Invalid session");
       const user = await this.users.findById(claims.sub);
       if (!user) throw new UnauthorizedException("Session user no longer exists");
+      if (user.deactivatedAt || endedBefore(user.sessionsValidFrom, claims.iat)) {
+        throw new UnauthorizedException("This session has ended; sign in again");
+      }
       req.user = this.users.toAuthenticatedUser(user);
       return true;
     }

@@ -126,7 +126,10 @@ access token from **Settings → API tokens**; AI assistants connect through
 the read-only MCP server (see the user guide).
 
 Set `INITIAL_ADMIN_EMAILS` before anyone signs in: those people become
-admins on their first sign-in, and nobody else does. Admins then approve
+admins on their first sign-in, and nobody else does. Scry remembers each
+person by their identity at the provider, not by email; if an account is
+recreated there, an admin uses **Reset** on it in **Admin → People**. Admins
+approve
 new teams, and each team's admins let people in. Teams are filed under the
 org units and countries listed in `ORG_UNITS` and `COUNTRIES`.
 

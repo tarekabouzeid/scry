@@ -12,5 +12,7 @@ export interface AuthenticatedUser {
 
 export interface SessionClaims {
   sub: string;
+  /** When it was issued (seconds since the epoch); set by verify(). */
+  iat?: number;
   role: "member" | "admin";
 }

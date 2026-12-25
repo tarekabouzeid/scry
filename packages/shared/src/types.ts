@@ -34,6 +34,8 @@ export interface User {
   teamId: string | null;
   role: UserRole;
   teamAdmin: boolean;
+  /** Set once an admin cut them off  (only admins see it). */
+  deactivatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

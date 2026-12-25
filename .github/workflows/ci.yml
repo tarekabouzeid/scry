@@ -20,7 +20,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile=false
+        run: pnpm install --frozen-lockfile
 
       - name: Format check
         run: pnpm format:check
@@ -68,7 +68,7 @@ jobs:
           for i in $(seq 1 60); do docker exec postgres pg_isready -U scry && break; sleep 2; done
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile=false
+        run: pnpm install --frozen-lockfile
 
       - name: Build
         run: pnpm build

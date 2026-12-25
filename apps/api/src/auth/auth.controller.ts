@@ -14,11 +14,11 @@ import { ConfigService } from "@nestjs/config";
 import type { Request, Response } from "express";
 import { OidcService } from "./oidc.service";
 import { SessionService } from "./session.service";
-import { UserService } from "./user.service";
+import { SignInRefusedError, UserService } from "./user.service";
 import { SessionAuthGuard } from "./guards/session-auth.guard";
 import { CurrentUser } from "./decorators/current-user.decorator";
 import type { AuthenticatedUser } from "./types";
-import { AuthThrottle } from "../common/throttle";
+import { PublicAuthThrottle } from "../common/throttle";
 
 const OIDC_TRANSACTION_COOKIE = "scry_oidc_txn";
 
@@ -62,7 +62,7 @@ export class AuthController {
   ) {}
 
   @Get("login")
-  @AuthThrottle()
+  @PublicAuthThrottle()
   @ApiExcludeEndpoint()
   async login(@Res() res: Response, @Query("returnTo") returnTo?: string) {
     const { url, state, codeVerifier } = await this.oidc.buildAuthorizationRequest();
@@ -80,7 +80,7 @@ export class AuthController {
   }
 
   @Get("callback")
-  @AuthThrottle()
+  @PublicAuthThrottle()
   @ApiExcludeEndpoint()
   async callback(@Req() req: Request, @Res() res: Response) {
     const txnCookie = req.cookies?.[OIDC_TRANSACTION_COOKIE];
@@ -121,7 +121,15 @@ export class AuthController {
       return;
     }
 
-    const user = await this.users.upsertFromOidcClaims(claims);
+    let user;
+    try {
+      user = await this.users.upsertFromOidcClaims(claims);
+    } catch (err) {
+      if (!(err instanceof SignInRefusedError)) throw err;
+      this.logger.warn(`Sign-in refused: ${err.message}`);
+      sendAuthError(res, 403, err.message);
+      return;
+    }
     const token = await this.sessions.sign({ sub: user.id, role: user.role });
 
     res.cookie(this.sessions.cookieName, token, this.sessions.cookieOptions());

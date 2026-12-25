@@ -5,7 +5,7 @@ import type { Response } from "express";
 import { SessionAuthGuard } from "../auth/guards/session-auth.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { AuthenticatedUser } from "../auth/types";
-import { AuthThrottle } from "../common/throttle";
+import { AuthThrottle, PublicAuthThrottle } from "../common/throttle";
 import { OAuthError, OAuthService, type AuthorizeParams } from "./oauth.service";
 import { McpSettingsService } from "./mcp-settings.service";
 
@@ -43,9 +43,17 @@ export class OAuthController {
   }
 
   @Post("oauth/register")
-  @AuthThrottle()
+  @PublicAuthThrottle()
   async register(@Body() body: Record<string, unknown>, @Res() res: Response) {
     try {
+      // Anyone can call this, so it stores nothing until an admin wants AI tools.
+      if (!(await this.settings.enabled())) {
+        throw new OAuthError(
+          "access_denied",
+          "An admin hasn't turned on connecting AI tools to Scry",
+          403,
+        );
+      }
       res
         .status(201)
         .set("Cache-Control", "no-store")
@@ -62,7 +70,7 @@ export class OAuthController {
    * address would make this an open redirect.
    */
   @Get("oauth/authorize")
-  @AuthThrottle()
+  @PublicAuthThrottle()
   async authorize(@Query() query: AuthorizeParams, @Res() res: Response) {
     let outcome;
     try {
@@ -122,7 +130,7 @@ export class OAuthController {
   }
 
   @Post("oauth/token")
-  @AuthThrottle()
+  @PublicAuthThrottle()
   async token(@Body() body: Record<string, unknown>, @Res() res: Response) {
     try {
       const issued = await this.oauth.exchange(body ?? {});
@@ -135,7 +143,7 @@ export class OAuthController {
 
   @Post("oauth/revoke")
   @HttpCode(200)
-  @AuthThrottle()
+  @PublicAuthThrottle()
   async revoke(@Body() body: Record<string, unknown>) {
     await this.oauth.revokeToken(body ?? {});
     return {};

@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { Team, UserRole } from "@scry/shared";
+import type { Team, User, UserRole } from "@scry/shared";
 import { api } from "@/lib/api";
 import {
   queryKeys,
@@ -67,6 +67,30 @@ function People() {
     onError: (err) => toast({ tone: "error", message: err.message }),
   });
 
+  const [confirming, setConfirming] = useState<{
+    user: User;
+    action: "deactivate" | "reset";
+  } | null>(null);
+  const access = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "deactivate" | "reactivate" | "reset" }) =>
+      action === "deactivate"
+        ? api.deactivateUser(id)
+        : action === "reactivate"
+          ? api.reactivateUser(id)
+          : api.resetUserAccess(id),
+    onSuccess: async (u, { action }) => {
+      setConfirming(null);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.users });
+      const done = {
+        deactivate: "Deactivated",
+        reactivate: "Reactivated",
+        reset: "Reset access for",
+      };
+      toast({ tone: "success", message: `${done[action]} ${u.name}` });
+    },
+    onError: (err) => toast({ tone: "error", message: err.message }),
+  });
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (users ?? []).filter(
@@ -91,12 +115,13 @@ function People() {
               <th className="px-4 py-2.5 font-medium">Team</th>
               <th className="px-4 py-2.5 font-medium">Team admin</th>
               <th className="px-4 py-2.5 font-medium">Role</th>
+              <th className="px-4 py-2.5 font-medium">Access</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/70">
             {isLoading && (
               <tr>
-                <td colSpan={4} className="p-4">
+                <td colSpan={5} className="p-4">
                   <Skeleton className="h-10" />
                 </td>
               </tr>
@@ -111,13 +136,17 @@ function People() {
                         {u.name}
                         {u.id === me.id && <span className="text-subtle"> (you)</span>}
                       </p>
-                      <p className="truncate text-xs text-subtle">{u.email}</p>
+                      <p className="truncate text-xs text-subtle">
+                        {u.email}
+                        {u.deactivatedAt && " · Deactivated"}
+                      </p>
                     </div>
                   </div>
                 </td>
                 <td className="px-4 py-2.5">
                   <Select
                     aria-label={`${u.name}'s team`}
+                    disabled={!!u.deactivatedAt}
                     value={u.teamId ?? ""}
                     onChange={(e) =>
                       update.mutate({ id: u.id, dto: { teamId: e.target.value || null } })
@@ -149,9 +178,10 @@ function People() {
                 </td>
                 <td className="px-4 py-2.5">
                   <Select
+                    aria-label={`${u.name}'s role`}
                     value={u.role}
                     // Don't let an admin lock themselves out by accident.
-                    disabled={u.id === me.id}
+                    disabled={u.id === me.id || !!u.deactivatedAt}
                     onChange={(e) =>
                       update.mutate({ id: u.id, dto: { role: e.target.value as UserRole } })
                     }
@@ -162,11 +192,77 @@ function People() {
                     <option value="admin">Admin</option>
                   </Select>
                 </td>
+                <td className="whitespace-nowrap px-4 py-2.5">
+                  {u.id === me.id ? null : u.deactivatedAt ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Reactivate ${u.name}`}
+                      disabled={access.isPending}
+                      onClick={() => access.mutate({ id: u.id, action: "reactivate" })}
+                    >
+                      Reactivate
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Reset ${u.name}'s access`}
+                        onClick={() => setConfirming({ user: u, action: "reset" })}
+                      >
+                        Reset…
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Deactivate ${u.name}`}
+                        onClick={() => setConfirming({ user: u, action: "deactivate" })}
+                      >
+                        Deactivate…
+                      </Button>
+                    </>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <Dialog
+        open={!!confirming}
+        onClose={() => setConfirming(null)}
+        title={
+          confirming?.action === "deactivate"
+            ? `Deactivate ${confirming.user.name}?`
+            : `Reset ${confirming?.user.name}'s access?`
+        }
+        description={
+          confirming?.action === "deactivate"
+            ? "They're signed out now and can't sign in again. Their API tokens and AI tools stop working, and they leave their team and lose any admin rights. Their initiatives and comments stay."
+            : "They're signed out everywhere, and their API tokens and AI tools stop working. They can sign in again. Use this for a lost device, or when their account was recreated at your identity provider."
+        }
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirming(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={access.isPending}
+              onClick={() =>
+                confirming && access.mutate({ id: confirming.user.id, action: confirming.action })
+              }
+            >
+              {confirming?.action === "deactivate" ? "Deactivate" : "Reset access"}
+            </Button>
+          </>
+        }
+      >
+        {null}
+      </Dialog>
     </div>
   );
 }
@@ -652,7 +748,7 @@ function SetupChecklist({ onImport }: { onImport: () => void }) {
   const [dismissed, setDismissed] = usePref("scry-admin-checklist-dismissed", false);
   if (!llm || !users || !teams || !countRows) return null;
 
-  const withoutTeam = users.filter((u) => !u.teamId).length;
+  const withoutTeam = users.filter((u) => !u.teamId && !u.deactivatedAt).length;
   const admins = users.filter((u) => u.role === "admin").length;
   const steps: Step[] = [
     {

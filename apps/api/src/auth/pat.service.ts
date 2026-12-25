@@ -77,7 +77,7 @@ export class PatService {
       .where(eq(personalAccessTokens.tokenHash, tokenHash))
       .limit(1);
 
-    if (!row) return null;
+    if (!row || row.user.deactivatedAt) return null;
     if (row.expiresAt && row.expiresAt.getTime() < Date.now()) return null;
 
     // Fire-and-forget last-used bookkeeping — never block the request on it.

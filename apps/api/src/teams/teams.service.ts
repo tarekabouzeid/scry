@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { and, asc, count, eq, ne } from "drizzle-orm";
+import { and, asc, count, eq, isNull, ne } from "drizzle-orm";
 import { initiatives, subscriptions, teamJoinRequests, teams, users, type Db } from "@scry/db";
 import type { AuthenticatedUser } from "../auth/types";
 import { DB } from "../db/db.module";
@@ -170,7 +170,7 @@ export class TeamsService {
         await tx
           .update(users)
           .set({ teamId, teamAdmin: true, updatedAt: new Date() })
-          .where(and(eq(users.id, team.createdBy)));
+          .where(and(eq(users.id, team.createdBy), isNull(users.deactivatedAt)));
       }
       return updated;
     });

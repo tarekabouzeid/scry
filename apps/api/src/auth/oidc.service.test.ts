@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerMetadata } from "openid-client";
-import { withReachableBackchannel } from "./oidc.service";
+import { claimsFromIdToken, withReachableBackchannel } from "./oidc.service";
 
 const publicBase = "http://localhost:8080/realms/scry";
 const issuer: ServerMetadata = {
@@ -29,5 +29,20 @@ describe("withReachableBackchannel", () => {
 
   it("is a no-op when the api reaches the IdP at its public address", () => {
     expect(withReachableBackchannel(issuer, publicBase)).toBe(issuer);
+  });
+});
+
+describe("claimsFromIdToken", () => {
+  const token = { iss: "https://idp", sub: "42", aud: "scry", iat: 0, exp: 0, email: "a@b.c" };
+
+  it("keeps the issuer and subject that identify the person", () => {
+    expect(claimsFromIdToken(token)).toMatchObject({ iss: "https://idp", sub: "42" });
+  });
+
+  it("treats an email as unverified only when the provider says so", () => {
+    const verified = (email_verified?: unknown) =>
+      claimsFromIdToken({ ...token, email_verified } as never).emailVerified;
+    expect([verified(), verified(true), verified("true")]).toEqual([true, true, true]);
+    expect([verified(false), verified("false")]).toEqual([false, false]);
   });
 });

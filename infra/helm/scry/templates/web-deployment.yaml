@@ -26,8 +26,6 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "scry.fullname" . }}-config
-            - secretRef:
-                name: {{ include "scry.secretName" . }}
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}
 ---
