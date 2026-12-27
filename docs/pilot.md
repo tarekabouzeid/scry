@@ -46,14 +46,14 @@ cp .env.example .env
 | `API_PORT`, `WEB_PORT`                                    | `127.0.0.1:3001` and `127.0.0.1:3000`, so only the reverse proxy can reach them.                                    |
 
 Optional: `NOTIFICATIONS_*` and `SMTP_*` for a weekly email or chat digest
-(see the README), and `API_PUBLIC_URL` if AI tools reach the api at a
+and personal email notifications (see the README), and `API_PUBLIC_URL` if AI tools reach the api at a
 different address than `NEXT_PUBLIC_API_URL`.
 
 ## 3. Start it
 
 ```bash
 docker compose -f infra/docker/docker-compose.prod.yml up -d --build
-curl -s https://api.scry.example.com/health
+curl -s https://api.scry.example.com/health/ready   # "status":"ok" once the database is up
 ```
 
 Migrations run automatically on every start. Postgres and Valkey aren't
@@ -76,6 +76,9 @@ overlays: they ship well-known passwords.
 6. Optional: **Admin → AI tools → Turn on** to let people ask Scry from
    Claude, Cursor or VS Code (read only, as themselves). Decide first whether
    register data may go to those tools' AI providers.
+7. When someone leaves, **Admin → People → Deactivate** ends their access
+   at once. Blocking them at your identity provider alone doesn't: sessions
+   last up to 7 days and API tokens may never expire.
 
 ## 5. Backups
 
@@ -115,6 +118,8 @@ docker compose -f infra/docker/docker-compose.prod.yml up -d --build
       can't.
 - [ ] **Test connection** is green for all three AI roles, and Ask Scry
       answers a question about an initiative you added.
+- [ ] Two teams each add the same idea in different words, and it's flagged.
+      If not, lower **Overlap alert** under Admin → AI & models → Matching.
 - [ ] Someone asks to join a team, its team admin is notified and lets them
       in.
 - [ ] The brief opens, and **Print or save PDF** looks right.

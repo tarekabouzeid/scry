@@ -47,3 +47,15 @@ test("AI settings work on a phone", async ({ page }) => {
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("an admin deactivates someone, and lets them back in", async ({ page }) => {
+  await signIn(page, "alice");
+  await page.goto("/?view=admin&tab=people");
+  await page.getByRole("button", { name: "Deactivate Omar Haddad" }).click();
+  const dialog = page.getByRole("dialog", { name: "Deactivate Omar Haddad?" });
+  await dialog.getByRole("button", { name: "Deactivate", exact: true }).click();
+  await expect(page.getByText("omar@example.com · Deactivated")).toBeVisible();
+  expect((await (await as("omar")).call("GET", "/auth/me")).status).toBe(401);
+  await page.getByRole("button", { name: "Reactivate Omar Haddad" }).click();
+  await expect(page.getByRole("button", { name: "Deactivate Omar Haddad" })).toBeVisible();
+});

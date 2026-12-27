@@ -46,7 +46,7 @@ export class AssistService {
   /** The organisation's most-used tags, so suggestions reuse its vocabulary. */
   private async vocabulary(): Promise<string[]> {
     const rows = await this.db.execute<{ tag: string }>(
-      sql`select tag from (select unnest(tags) as tag from initiatives where merged_into_id is null) t group by tag order by count(*) desc, tag limit 80`,
+      sql`select tag from (select unnest(tags) as tag from initiatives where merged_into_id is null and not restricted) t group by tag order by count(*) desc, tag limit 80`,
     );
     return rows.map((r) => r.tag);
   }

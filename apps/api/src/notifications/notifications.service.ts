@@ -1,6 +1,8 @@
 import { BadRequestException, Inject, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { isUUID } from "class-validator";
+import type { Queue } from "bullmq";
+import { and, desc, eq, exists, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   initiatives,
   notifications,
@@ -12,6 +14,14 @@ import {
 } from "@scry/db";
 import { DB } from "../db/db.module";
 import type { AuthenticatedUser } from "../auth/types";
+import { canSee, visibleTo, type Viewer } from "../common/visibility";
+import { MailerService } from "./mailer.service";
+import {
+  DIGEST_LIST_MAX,
+  EMAIL_JOB,
+  EMAIL_QUEUE_TOKEN,
+  type EmailJob,
+} from "./notifications.constants";
 
 export type NotificationKind = (typeof notifications.$inferInsert)["kind"];
 export type SubscriptionTarget = (typeof subscriptions.$inferInsert)["targetType"];
@@ -20,7 +30,7 @@ export interface NotifyEvent {
   kind: NotificationKind;
   initiative: Pick<
     PublicInitiativeRow,
-    "id" | "title" | "teamId" | "tags" | "submittedBy" | "contactPerson"
+    "id" | "title" | "teamId" | "tags" | "submittedBy" | "contactPerson" | "restricted"
   >;
   /** Who caused it — never notified about their own action. Null for system events. */
   actor: Pick<AuthenticatedUser, "id"> | null;
@@ -45,7 +55,105 @@ export class NotificationsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly config: ConfigService,
+    private readonly mailer: MailerService,
+    @Inject(EMAIL_QUEUE_TOKEN) private readonly emailQueue: Queue<EmailJob>,
   ) {}
+
+  /** Only those who may see it: a follower of the team or a tag might not. */
+  private async whoCanSee(initiative: NotifyEvent["initiative"], userIds: Set<string>) {
+    if (!initiative.restricted || !userIds.size) return [...userIds];
+    const people = await this.db
+      .select({ id: users.id, role: users.role, teamId: users.teamId })
+      .from(users)
+      .where(inArray(users.id, [...userIds]));
+    return people.filter((person) => canSee(person, initiative)).map((person) => person.id);
+  }
+
+  /** Put it in their inboxes, and queue an email for those who want one. */
+  private async deliver(rows: (typeof notifications.$inferInsert)[]) {
+    if (!rows.length) return;
+    const added = await this.db
+      .insert(notifications)
+      .values(rows)
+      .returning({ id: notifications.id, userId: notifications.userId });
+    if (!this.mailer.configured) return;
+    const wanting = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.emailNotifications, true),
+          isNull(users.deactivatedAt),
+          inArray(
+            users.id,
+            added.map((n) => n.userId),
+          ),
+        ),
+      );
+    const wants = new Set(wanting.map((u) => u.id));
+    const jobs = added
+      .filter((n) => wants.has(n.userId))
+      .map((n) => ({
+        name: "send",
+        data: { notificationId: n.id },
+        opts: { ...EMAIL_JOB, jobId: `mail-${n.id}` },
+      }));
+    if (!jobs.length) return;
+    // Not awaited: with Redis down it would hang the request (see JobsService).
+    this.emailQueue
+      .addBulk(jobs)
+      .catch((err: Error) => this.logger.error(`Failed to queue emails: ${err.message}`));
+  }
+
+  /** Checked again when it's sent: they may have changed their mind, or lost access. */
+  async sendNotificationEmail(id: string): Promise<void> {
+    const [row] = await this.db
+      .select({ text: notifications.text, initiativeId: notifications.initiativeId, user: users })
+      .from(notifications)
+      .innerJoin(users, eq(users.id, notifications.userId))
+      .where(eq(notifications.id, id));
+    if (!row || !row.user.emailNotifications || row.user.deactivatedAt) return;
+    if (row.initiativeId) {
+      const [visible] = await this.db
+        .select({ id: initiatives.id })
+        .from(initiatives)
+        .where(and(eq(initiatives.id, row.initiativeId), visibleTo(row.user)));
+      if (!visible) return;
+    }
+    const web = this.config.get<string>("WEB_ORIGIN") ?? "";
+    await this.mailer.send({
+      to: row.user.email,
+      subject: row.text.length > 100 ? `${row.text.slice(0, 99)}…` : row.text,
+      text: [
+        row.text,
+        "",
+        row.initiativeId ? `${web}/?i=${row.initiativeId}` : web,
+        "",
+        "You get these because email is on in Scry, under Settings → Following.",
+      ].join("\n"),
+    });
+  }
+
+  async preferences(userId: string) {
+    const [row] = await this.db
+      .select({ emailNotifications: users.emailNotifications })
+      .from(users)
+      .where(eq(users.id, userId));
+    return {
+      emailNotifications: row?.emailNotifications ?? false,
+      emailAvailable: this.mailer.configured,
+    };
+  }
+
+  async updatePreferences(userId: string, dto: { emailNotifications?: boolean }) {
+    if (dto.emailNotifications !== undefined) {
+      await this.db
+        .update(users)
+        .set({ emailNotifications: dto.emailNotifications })
+        .where(eq(users.id, userId));
+    }
+    return this.preferences(userId);
+  }
 
   /**
    * Fan an event out to everyone following it: explicit subscribers of the
@@ -84,20 +192,19 @@ export class NotificationsService {
       for (const id of event.alsoNotify ?? []) recipients.add(id);
       if (event.actor) recipients.delete(event.actor.id);
 
-      if (recipients.size) {
-        await this.db.insert(notifications).values(
-          [...recipients].map((userId) => ({
-            userId,
-            kind: event.kind,
-            initiativeId: initiative.id,
-            actorId: event.actor?.id ?? null,
-            text: event.text,
-            data: event.data ?? {},
-          })),
-        );
-      }
+      await this.deliver(
+        (await this.whoCanSee(initiative, recipients)).map((userId) => ({
+          userId,
+          kind: event.kind,
+          initiativeId: initiative.id,
+          actorId: event.actor?.id ?? null,
+          text: event.text,
+          data: event.data ?? {},
+        })),
+      );
 
-      this.sendAlert(event.text);
+      // The team chat is for everyone.
+      if (!initiative.restricted) this.sendAlert(event.text);
     } catch (err) {
       this.logger.warn(`Failed to notify ${event.kind}: ${(err as Error).message}`);
     }
@@ -120,7 +227,7 @@ export class NotificationsService {
     try {
       const recipients = [...new Set(event.userIds)].filter((id) => id !== event.actor?.id);
       if (!recipients.length) return;
-      await this.db.insert(notifications).values(
+      await this.deliver(
         recipients.map((userId) => ({
           userId,
           kind: event.kind,
@@ -175,7 +282,20 @@ export class NotificationsService {
     );
   }
 
-  async inbox(userId: string) {
+  async inbox(user: Viewer) {
+    const mine = and(
+      eq(notifications.userId, user.id),
+      // About no initiative, or one they can still see (it may be restricted since).
+      or(
+        isNull(notifications.initiativeId),
+        exists(
+          this.db
+            .select({ one: sql`1` })
+            .from(initiatives)
+            .where(and(eq(initiatives.id, notifications.initiativeId), visibleTo(user))),
+        ),
+      ),
+    );
     const [items, [unread]] = await Promise.all([
       this.db
         .select({
@@ -188,13 +308,13 @@ export class NotificationsService {
           createdAt: notifications.createdAt,
         })
         .from(notifications)
-        .where(eq(notifications.userId, userId))
+        .where(mine)
         .orderBy(desc(notifications.createdAt))
         .limit(50),
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(notifications)
-        .where(and(eq(notifications.userId, userId), isNull(notifications.readAt))),
+        .where(and(mine, isNull(notifications.readAt))),
     ]);
     return { items, unreadCount: unread?.count ?? 0 };
   }
@@ -225,14 +345,31 @@ export class NotificationsService {
       .orderBy(subscriptions.createdAt);
   }
 
-  async subscribe(userId: string, targetType: SubscriptionTarget, targetValue: string) {
+  async subscribe(user: Viewer, targetType: SubscriptionTarget, targetValue: string) {
+    const userId = user.id;
     const value = targetType === "tag" ? targetValue.trim().toLowerCase() : targetValue;
     // Following a tag nobody uses would never notify anyone; it's almost always a typo.
     if (targetType === "tag") {
       const [used] = await this.db.execute<{ one: number }>(
-        sql`select 1 as one from initiatives where merged_into_id is null and ${value} = any(tags) limit 1`,
+        sql`select 1 as one from initiatives where merged_into_id is null and not restricted and ${value} = any(tags) limit 1`,
       );
       if (!used) throw new BadRequestException(`No initiative is tagged #${value}`);
+    } else {
+      const table = targetType === "team" ? teams : initiatives;
+      const [found] = isUUID(value)
+        ? await this.db
+            .select({ id: table.id })
+            .from(table)
+            .where(
+              and(eq(table.id, value), targetType === "initiative" ? visibleTo(user) : undefined),
+            )
+            .limit(1)
+        : [];
+      if (!found) {
+        throw new BadRequestException(
+          targetType === "team" ? "Team not found" : "Initiative not found",
+        );
+      }
     }
     await this.db
       .insert(subscriptions)
@@ -260,31 +397,51 @@ export class NotificationsService {
 
   async buildDigest(sinceDays = 7): Promise<Digest> {
     const since = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000);
+    // It goes to one address for everyone, so restricted work stays out.
+    const changed = and(gte(initiatives.updatedAt, since), eq(initiatives.restricted, false));
+    const isNew = gte(initiatives.createdAt, since);
+    const newest = (which: SQL) =>
+      this.db
+        .select({ title: initiatives.title, team: teams.name })
+        .from(initiatives)
+        .innerJoin(teams, eq(teams.id, initiatives.teamId))
+        .where(and(changed, which))
+        .orderBy(desc(initiatives.updatedAt), desc(initiatives.id))
+        .limit(DIGEST_LIST_MAX);
 
-    const [recent, allTeams] = await Promise.all([
-      this.db.select().from(initiatives).where(gte(initiatives.updatedAt, since)),
-      this.db.select().from(teams),
+    const [[counts], newOnes, updatedOnes] = await Promise.all([
+      this.db
+        .select({
+          created: sql<number>`count(*) filter (where ${isNew})`.mapWith(Number),
+          all: sql<number>`count(*)`.mapWith(Number),
+        })
+        .from(initiatives)
+        .where(changed),
+      newest(isNew),
+      newest(lt(initiatives.createdAt, since)),
     ]);
-    const teamName = (teamId: string) => allTeams.find((t) => t.id === teamId)?.name ?? teamId;
+    const newCount = counts?.created ?? 0;
+    const updatedCount = (counts?.all ?? 0) - newCount;
 
-    const newOnes = recent.filter((i) => i.createdAt >= since);
-    const updatedOnes = recent.filter((i) => i.createdAt < since);
-
-    const lines: string[] = [
-      `Scry weekly digest — ${newOnes.length} new, ${updatedOnes.length} updated`,
+    const section = (heading: string, rows: typeof newOnes, total: number) => {
+      if (!rows.length) return [];
+      const more = total - rows.length;
+      return [
+        heading,
+        ...rows.map((i) => `  • [${i.team}] ${i.title}`),
+        ...(more > 0 ? [`  …and ${more} more`] : []),
+        "",
+      ];
+    };
+    const text = [
+      `Scry weekly digest — ${newCount} new, ${updatedCount} updated`,
       "",
-    ];
-    if (newOnes.length) {
-      lines.push("New initiatives:");
-      for (const i of newOnes) lines.push(`  • [${teamName(i.teamId)}] ${i.title}`);
-      lines.push("");
-    }
-    if (updatedOnes.length) {
-      lines.push("Updated initiatives:");
-      for (const i of updatedOnes) lines.push(`  • [${teamName(i.teamId)}] ${i.title}`);
-    }
-
-    return { text: lines.join("\n"), newCount: newOnes.length, updatedCount: updatedOnes.length };
+      ...section("New initiatives:", newOnes, newCount),
+      ...section("Updated initiatives:", updatedOnes, updatedCount),
+    ]
+      .join("\n")
+      .trimEnd();
+    return { text, newCount, updatedCount };
   }
 
   async sendDigest(): Promise<void> {
@@ -326,30 +483,11 @@ export class NotificationsService {
   }
 
   private async sendEmail(text: string): Promise<void> {
-    const host = this.config.get<string>("SMTP_HOST");
     const to = this.config.get<string>("NOTIFICATIONS_EMAIL_TO");
-    if (!host || !to) {
+    if (!this.mailer.configured || !to) {
       this.logger.warn("SMTP_HOST/NOTIFICATIONS_EMAIL_TO missing — cannot send email digest.");
       return;
     }
-
-    const nodemailer = await import("nodemailer");
-    const transport = nodemailer.createTransport({
-      host,
-      port: Number(this.config.get<string>("SMTP_PORT")) || 587,
-      auth: this.config.get<string>("SMTP_USER")
-        ? {
-            user: this.config.get<string>("SMTP_USER"),
-            pass: this.config.get<string>("SMTP_PASS"),
-          }
-        : undefined,
-    });
-
-    await transport.sendMail({
-      from: this.config.get<string>("SMTP_FROM") ?? "scry@localhost",
-      to,
-      subject: "Scry weekly digest",
-      text,
-    });
+    await this.mailer.send({ to, subject: "Scry weekly digest", text });
   }
 }

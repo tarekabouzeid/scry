@@ -68,6 +68,38 @@ function Section({
   );
 }
 
+/** Notifications by email too. Off until asked for; needs an SMTP server. */
+function EmailPreference() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const { data } = useQuery({ queryKey: queryKeys.preferences, queryFn: api.preferences });
+  const save = useMutation({
+    mutationFn: (emailNotifications: boolean) => api.updatePreferences({ emailNotifications }),
+    onSuccess: (saved) => queryClient.setQueryData(queryKeys.preferences, saved),
+    onError: (err) => toast({ tone: "error", message: err.message }),
+  });
+  if (!data) return <Skeleton className="h-5 w-64" />;
+  return (
+    <div>
+      <label className="flex w-fit items-center gap-2.5 text-sm text-foreground">
+        <input
+          type="checkbox"
+          checked={save.isPending ? save.variables : data.emailNotifications}
+          disabled={!data.emailAvailable || save.isPending}
+          onChange={(e) => save.mutate(e.target.checked)}
+          className="h-4 w-4 accent-[rgb(var(--accent))]"
+        />
+        Email me my notifications
+      </label>
+      {!data.emailAvailable && (
+        <p className="mt-1 text-xs text-subtle">
+          Scry has no email server set up. Whoever runs it can add one (SMTP_HOST).
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Following() {
   const { user } = useWorkspace();
   const queryClient = useQueryClient();
@@ -117,6 +149,7 @@ function Following() {
         You&apos;re always notified when someone else flags an overlap with, starts depending on, or
         comments on an initiative you submitted or are the contact for. Follow more below.
       </p>
+      <EmailPreference />
       <div className="grid gap-3 sm:grid-cols-2">
         <form
           className="flex gap-2"
@@ -126,6 +159,7 @@ function Following() {
           }}
         >
           <Select
+            aria-label="Follow a team"
             icon={<Users className="h-3.5 w-3.5" />}
             value={teamId}
             onChange={(e) => setTeamId(e.target.value)}

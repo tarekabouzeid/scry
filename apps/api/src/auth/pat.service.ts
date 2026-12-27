@@ -51,12 +51,12 @@ export class PatService {
       .orderBy(desc(personalAccessTokens.createdAt));
   }
 
-  async revoke(userId: string, id: string): Promise<boolean> {
+  async revoke(userId: string, id: string): Promise<{ name: string | null } | null> {
     const deleted = await this.db
       .delete(personalAccessTokens)
       .where(and(eq(personalAccessTokens.id, id), eq(personalAccessTokens.userId, userId)))
-      .returning({ id: personalAccessTokens.id });
-    return deleted.length > 0;
+      .returning({ name: personalAccessTokens.name });
+    return deleted[0] ?? null;
   }
 
   /** The user a valid, non-expired PAT belongs to, with the token's scope; or null. */
@@ -77,7 +77,7 @@ export class PatService {
       .where(eq(personalAccessTokens.tokenHash, tokenHash))
       .limit(1);
 
-    if (!row) return null;
+    if (!row || row.user.deactivatedAt) return null;
     if (row.expiresAt && row.expiresAt.getTime() < Date.now()) return null;
 
     // Fire-and-forget last-used bookkeeping — never block the request on it.

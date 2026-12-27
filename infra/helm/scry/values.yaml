@@ -48,6 +48,13 @@ ingress:
 postgres:
   enabled: true
   image: pgvector/pgvector:0.8.6-pg18
+  # Leave empty to have one generated on install and kept on upgrades. Set it
+  # (or existingSecret) if you render the chart without a cluster, e.g. with
+  # Argo CD: there it can't look the old one up and would make a new one.
+  password: ""
+  # Or a Secret you made, with POSTGRES_PASSWORD and DATABASE_URL
+  # (postgres://scry:<password>@<release>-scry-postgres:5432/scry).
+  existingSecret: ""
   storage: 10Gi
   storageClassName: ""
   # Fine for tens of thousands of initiatives. Around a million (with

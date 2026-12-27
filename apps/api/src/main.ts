@@ -4,7 +4,9 @@ import { ValidationPipe } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
+import type { NextFunction, Request, Response } from "express";
 import { AppModule } from "./app.module";
+import { RefuseNulPipe } from "./common/validators";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -14,12 +16,26 @@ async function bootstrap() {
   if (trustProxy) {
     app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
   }
+  app.disable("x-powered-by");
+  // The api serves JSON, redirects and /docs; none of it belongs in a frame.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.set({
+      "Content-Security-Policy": "frame-ancestors 'none'",
+      "X-Frame-Options": "DENY",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    });
+    next();
+  });
   app.use(cookieParser());
   app.enableCors({
     origin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
     credentials: true,
   });
+  // Finish what's running (requests, jobs) when the container is stopped.
+  app.enableShutdownHooks();
   app.useGlobalPipes(
+    new RefuseNulPipe(),
     new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
   );
 

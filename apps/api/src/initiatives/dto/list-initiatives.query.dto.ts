@@ -2,7 +2,6 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform, Type } from "class-transformer";
 import {
   IsBoolean,
-  IsDateString,
   IsIn,
   IsInt,
   IsOptional,
@@ -14,6 +13,7 @@ import {
 } from "class-validator";
 import { initiativeStatusEnum, initiativeTierEnum } from "@scry/db";
 import { INITIATIVE_SORTS, type InitiativeSort } from "@scry/shared";
+import { IsDay } from "../../common/validators";
 
 /** Filters shared by the list and the counts. */
 export class InitiativeFiltersDto {
@@ -62,12 +62,12 @@ export class InitiativeFiltersDto {
     description: "With `to`: only dated initiatives whose start–target span overlaps the window.",
   })
   @IsOptional()
-  @IsDateString()
+  @IsDay()
   from?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsDay()
   to?: string;
 }
 

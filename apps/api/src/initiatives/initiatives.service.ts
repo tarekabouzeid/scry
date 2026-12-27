@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -11,6 +12,7 @@ import {
   initiativeListColumns,
   initiativePublicColumns,
   initiatives,
+  overlaps,
   teams,
   users,
   type Db,
@@ -20,6 +22,7 @@ import { DB } from "../db/db.module";
 import { JobsService } from "../jobs/jobs.service";
 import { ActivityService } from "../activity/activity.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { visibleTo, type Viewer } from "../common/visibility";
 import { canEditInitiative } from "../common/permissions";
 import { normalizeTags } from "../common/tags";
 import type { AuthenticatedUser } from "../auth/types";
@@ -57,7 +60,15 @@ const TRACKED_FIELDS = [
   "tags",
   "externalLink",
   "holdReason",
+  "restricted",
 ] as const;
+
+/** Both optional; when both are set, the target can't come first. */
+function assertDates(startDate?: string | null, targetDate?: string | null) {
+  if (startDate && targetDate && targetDate.slice(0, 10) < startDate.slice(0, 10)) {
+    throw new BadRequestException("The target date can't be before the start date");
+  }
+}
 
 /** A hold reason only means something while on hold; blank means none. */
 function holdReasonFor(status: string, reason: string | null | undefined) {
@@ -75,13 +86,16 @@ export class InitiativesService {
   ) {}
 
   /** One page, in one of the indexed orders, continuing from `cursor`. */
-  async list(query: ListInitiativesQueryDto): Promise<{
+  async list(
+    viewer: Viewer,
+    query: ListInitiativesQueryDto,
+  ): Promise<{
     items: InitiativeListRow[];
     nextCursor: string | null;
   }> {
     const { sort, dir } = resolveSort(query.sort, query.dir);
     const limit = query.limit ?? 50;
-    const conditions = filterConditions(query);
+    const conditions = [...filterConditions(query), visibleTo(viewer)];
     if (query.cursor) {
       const cursor = decodeCursor(query.cursor, sort, dir);
       if (!cursor) throw new BadRequestException("That page link is out of date; start again");
@@ -92,7 +106,7 @@ export class InitiativesService {
     const rows = await this.db
       .select({ ...initiativeListColumns, ...sortValueColumns(sort) })
       .from(initiatives)
-      .where(conditions.length ? and(...conditions) : undefined)
+      .where(and(...conditions))
       .orderBy(...orderByFor(sort, dir))
       .limit(limit + 1);
 
@@ -116,19 +130,22 @@ export class InitiativesService {
   }
 
   /** How many initiatives match the filters, per status or per team. */
-  async counts(query: CountInitiativesQueryDto): Promise<Array<{ key: string; count: number }>> {
+  async counts(
+    viewer: Viewer,
+    query: CountInitiativesQueryDto,
+  ): Promise<Array<{ key: string; count: number }>> {
     const column = query.groupBy === "team" ? initiatives.teamId : initiatives.status;
-    const conditions = filterConditions(query);
+    const conditions = [...filterConditions(query), visibleTo(viewer)];
     const rows = await this.db
       .select({ key: sql<string>`${column}::text`, count: sql<number>`count(*)::int` })
       .from(initiatives)
-      .where(conditions.length ? and(...conditions) : undefined)
+      .where(and(...conditions))
       .groupBy(column);
     return rows.map((r) => ({ key: r.key, count: Number(r.count) }));
   }
 
   /** Several initiatives by id (at most 200), in the order asked; unknown ids are skipped. */
-  async lookup(rawIds: string): Promise<InitiativeListRow[]> {
+  async lookup(viewer: Viewer, rawIds: string): Promise<InitiativeListRow[]> {
     const ids = [
       ...new Set(
         rawIds
@@ -143,28 +160,29 @@ export class InitiativesService {
     const rows = await this.db
       .select(initiativeListColumns)
       .from(initiatives)
-      .where(inArray(initiatives.id, ids));
+      .where(and(inArray(initiatives.id, ids), visibleTo(viewer)));
     const byId = new Map(rows.map((r) => [r.id, r]));
     return ids.map((id) => byId.get(id)).filter((r): r is InitiativeListRow => !!r);
   }
 
-  /** Tags in use on live (unmerged) initiatives, most used first. */
+  /** Tags in use on live (unmerged) initiatives, most used first; the same for everyone. */
   async tagsInUse(): Promise<Array<{ tag: string; count: number }>> {
     const cached = await this.tagsCache.get<Array<{ tag: string; count: number }>>();
     if (cached) return cached;
     const rows = await this.db.execute<{ tag: string; count: number }>(
-      sql`select tag, count(*)::int as count from (select unnest(tags) as tag from initiatives where merged_into_id is null) t group by tag order by count(*) desc, tag`,
+      sql`select tag, count(*)::int as count from (select unnest(tags) as tag from initiatives where merged_into_id is null and not restricted) t group by tag order by count(*) desc, tag`,
     );
     const tags = [...rows];
     await this.tagsCache.set(tags);
     return tags;
   }
 
-  async getOrThrow(id: string) {
+  /** 404 for one this person may not see, as for one that isn't there. */
+  async getOrThrow(viewer: Viewer, id: string) {
     const [row] = await this.db
       .select(initiativeListColumns)
       .from(initiatives)
-      .where(eq(initiatives.id, id))
+      .where(and(eq(initiatives.id, id), visibleTo(viewer)))
       .limit(1);
     if (!row) throw new NotFoundException("Initiative not found");
     return row;
@@ -222,6 +240,8 @@ export class InitiativesService {
     const teamId = dto.teamId ?? user.teamId!;
     await this.assertPlacement(user, teamId, dto.contactPerson);
 
+    assertDates(dto.startDate, dto.targetDate);
+
     const [row] = await this.db
       .insert(initiatives)
       .values({
@@ -237,6 +257,7 @@ export class InitiativesService {
         tags: normalizeTags(dto.tags ?? []),
         externalLink: dto.externalLink,
         holdReason: holdReasonFor(dto.status ?? "idea", dto.holdReason),
+        restricted: dto.restricted,
         // embedding filled in asynchronously by the job enqueued below.
       })
       .returning(initiativePublicColumns);
@@ -255,7 +276,7 @@ export class InitiativesService {
   }
 
   async update(user: AuthenticatedUser, id: string, dto: UpdateInitiativeDto) {
-    const existing = await this.getOrThrow(id);
+    const existing = await this.getOrThrow(user, id);
     this.assertCanEdit(user, existing);
     const teamChanged = dto.teamId !== undefined && dto.teamId !== existing.teamId;
     const contactChanged =
@@ -275,6 +296,14 @@ export class InitiativesService {
       );
     }
 
+    // Only when the dates change: older ones may already be the wrong way round.
+    if (dto.startDate !== undefined || dto.targetDate !== undefined) {
+      assertDates(
+        dto.startDate !== undefined ? dto.startDate : existing.startDate,
+        dto.targetDate !== undefined ? dto.targetDate : existing.targetDate,
+      );
+    }
+
     const patch = {
       ...dto,
       ...(dto.title !== undefined && { title: dto.title.trim() }),
@@ -286,17 +315,33 @@ export class InitiativesService {
       ),
     };
 
-    const [row] = await this.db
-      .update(initiatives)
-      .set({ ...patch, updatedAt: new Date() })
-      .where(eq(initiatives.id, id))
-      .returning(initiativePublicColumns);
-
     // Re-embed only when the text that feeds the embedding actually changed
     // — cheap to check, saves a job (and an LLM call) on every unrelated edit.
-    const textChanged = row!.title !== existing.title || row!.summary !== existing.summary;
-    if (textChanged) this.jobs.enqueueEmbedding(row!.id);
-    if (JSON.stringify(row!.tags) !== JSON.stringify(existing.tags)) await this.tagsCache.clear();
+    // Until then the old vector says something else, so it stops counting:
+    // no key also means the sweep finds it if the job never succeeds.
+    const textChanged =
+      (patch.title !== undefined && patch.title !== existing.title) ||
+      (patch.summary !== undefined && patch.summary !== existing.summary);
+
+    const [row] = await this.db.transaction(async (tx) => {
+      if (dto.restricted && !existing.restricted) await this.disconnect(tx, id);
+      return tx
+        .update(initiatives)
+        .set({ ...patch, ...(textChanged && { embeddingKey: null }), updatedAt: new Date() })
+        .where(eq(initiatives.id, id))
+        .returning(initiativePublicColumns);
+    });
+    if (!row) throw new NotFoundException("Initiative not found");
+
+    const opened = existing.restricted && !row.restricted;
+    // Once everyone can see it, it's also checked for duplicates.
+    if (textChanged || opened) this.jobs.enqueueEmbedding(row.id);
+    if (
+      JSON.stringify(row.tags) !== JSON.stringify(existing.tags) ||
+      row.restricted !== existing.restricted
+    ) {
+      await this.tagsCache.clear();
+    }
     // Its TL;DR, and — when its title or status changed — the TL;DRs of
     // work that names it as a dependency. Unchanged inputs cost nothing.
     this.jobs.enqueueTldr(row!.id);
@@ -333,8 +378,36 @@ export class InitiativesService {
     return { ...row!, embeddingReady: textChanged ? false : existing.embeddingReady };
   }
 
+  /**
+   * Make an initiative ready to be restricted. Other teams' relationships,
+   * requests and merges are theirs too, so it's refused while there are any;
+   * duplicate flags are Scry's own and just go.
+   */
+  private async disconnect(tx: Pick<Db, "select" | "delete" | "execute">, id: string) {
+    await tx
+      .select({ id: initiatives.id })
+      .from(initiatives)
+      .where(eq(initiatives.id, id))
+      .for("update");
+    const [held] = await tx.execute<{ connected: boolean }>(sql`
+      select exists (select 1 from edges where ${id} in (from_initiative_id, to_initiative_id))
+        or exists (select 1 from initiative_signals where initiative_id = ${id})
+        or exists (select 1 from initiatives where merged_into_id = ${id})
+        or exists (select 1 from initiatives where id = ${id} and merged_into_id is not null)
+        or exists (select 1 from merge_requests
+                   where status = 'pending' and ${id} in (source_id, target_id)) as connected`);
+    if (held?.connected) {
+      throw new ConflictException(
+        "Other teams' work is connected to this initiative (a relationship, a request for it or a merge), so it can't be restricted.",
+      );
+    }
+    await tx
+      .delete(overlaps)
+      .where(or(eq(overlaps.initiativeAId, id), eq(overlaps.initiativeBId, id)));
+  }
+
   async remove(user: AuthenticatedUser, id: string) {
-    const existing = await this.getOrThrow(id);
+    const existing = await this.getOrThrow(user, id);
     if (user.role !== "admin" && existing.submittedBy !== user.id) {
       throw new ForbiddenException("Only the submitter or an admin can delete this initiative");
     }

@@ -214,7 +214,10 @@ export class McpController {
 
   @Get("admin/mcp/calls")
   @UseGuards(SessionAuthGuard, AdminGuard)
-  calls(@Query("userId") userId?: string, @Query("limit") limit?: string) {
+  calls(
+    @Query("userId", new ParseUUIDPipe({ optional: true })) userId?: string,
+    @Query("limit") limit?: string,
+  ) {
     const n = Math.min(Math.max(Number(limit) || 100, 1), 500);
     return this.settings.recentCalls({ userId: userId || undefined, limit: n });
   }

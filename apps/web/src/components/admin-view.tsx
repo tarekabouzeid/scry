@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { Team, UserRole } from "@scry/shared";
+import type { Team, User, UserRole } from "@scry/shared";
 import { api } from "@/lib/api";
 import {
   queryKeys,
@@ -22,8 +22,12 @@ import {
   useInvalidateInitiatives,
   useLlmStatus,
   useTeams,
-  useUsers,
+  useUserCounts,
+  useUserPages,
+  useUsersById,
 } from "@/lib/queries";
+import { formatDate, relativeTime } from "@/lib/format";
+import { useDebounced } from "@/lib/use-debounced";
 import { Avatar } from "./ui/avatar";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
@@ -48,9 +52,13 @@ function People() {
   const { user: me } = useWorkspace();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: users, isLoading } = useUsers();
   const { data: teams } = useTeams();
   const [query, setQuery] = useState("");
+  const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } = useUserPages({
+    search: useDebounced(query.trim()),
+  });
+  const shown = data?.pages.flatMap((p) => p.items) ?? [];
+  const [tokensOf, setTokensOf] = useState<User | null>(null);
 
   const update = useMutation({
     mutationFn: ({
@@ -67,18 +75,36 @@ function People() {
     onError: (err) => toast({ tone: "error", message: err.message }),
   });
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (users ?? []).filter(
-      (u) => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q),
-    );
-  }, [users, query]);
+  const [confirming, setConfirming] = useState<{
+    user: User;
+    action: "deactivate" | "reset";
+  } | null>(null);
+  const access = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "deactivate" | "reactivate" | "reset" }) =>
+      action === "deactivate"
+        ? api.deactivateUser(id)
+        : action === "reactivate"
+          ? api.reactivateUser(id)
+          : api.resetUserAccess(id),
+    onSuccess: async (u, { action }) => {
+      setConfirming(null);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.users });
+      const done = {
+        deactivate: "Deactivated",
+        reactivate: "Reactivated",
+        reset: "Reset access for",
+      };
+      toast({ tone: "success", message: `${done[action]} ${u.name}` });
+    },
+    onError: (err) => toast({ tone: "error", message: err.message }),
+  });
 
   return (
     <div className="space-y-3">
       <Input
         icon={<Search className="h-4 w-4" />}
         placeholder="Search people…"
+        aria-label="Search people by name, email or team"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         className="sm:w-72"
@@ -91,12 +117,13 @@ function People() {
               <th className="px-4 py-2.5 font-medium">Team</th>
               <th className="px-4 py-2.5 font-medium">Team admin</th>
               <th className="px-4 py-2.5 font-medium">Role</th>
+              <th className="px-4 py-2.5 font-medium">Access</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/70">
             {isLoading && (
               <tr>
-                <td colSpan={4} className="p-4">
+                <td colSpan={5} className="p-4">
                   <Skeleton className="h-10" />
                 </td>
               </tr>
@@ -111,13 +138,17 @@ function People() {
                         {u.name}
                         {u.id === me.id && <span className="text-subtle"> (you)</span>}
                       </p>
-                      <p className="truncate text-xs text-subtle">{u.email}</p>
+                      <p className="truncate text-xs text-subtle">
+                        {u.email}
+                        {u.deactivatedAt && " · Deactivated"}
+                      </p>
                     </div>
                   </div>
                 </td>
                 <td className="px-4 py-2.5">
                   <Select
                     aria-label={`${u.name}'s team`}
+                    disabled={!!u.deactivatedAt}
                     value={u.teamId ?? ""}
                     onChange={(e) =>
                       update.mutate({ id: u.id, dto: { teamId: e.target.value || null } })
@@ -149,9 +180,10 @@ function People() {
                 </td>
                 <td className="px-4 py-2.5">
                   <Select
+                    aria-label={`${u.name}'s role`}
                     value={u.role}
                     // Don't let an admin lock themselves out by accident.
-                    disabled={u.id === me.id}
+                    disabled={u.id === me.id || !!u.deactivatedAt}
                     onChange={(e) =>
                       update.mutate({ id: u.id, dto: { role: e.target.value as UserRole } })
                     }
@@ -162,12 +194,156 @@ function People() {
                     <option value="admin">Admin</option>
                   </Select>
                 </td>
+                <td className="whitespace-nowrap px-4 py-2.5">
+                  {u.id === me.id ? null : u.deactivatedAt ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Reactivate ${u.name}`}
+                      disabled={access.isPending}
+                      onClick={() => access.mutate({ id: u.id, action: "reactivate" })}
+                    >
+                      Reactivate
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`${u.name}'s API tokens`}
+                        onClick={() => setTokensOf(u)}
+                      >
+                        Tokens…
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Reset ${u.name}'s access`}
+                        onClick={() => setConfirming({ user: u, action: "reset" })}
+                      >
+                        Reset…
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Deactivate ${u.name}`}
+                        onClick={() => setConfirming({ user: u, action: "deactivate" })}
+                      >
+                        Deactivate…
+                      </Button>
+                    </>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+        {data && shown.length === 0 && (
+          <p className="p-4 text-sm text-subtle">Nobody matches “{query.trim()}”.</p>
+        )}
       </div>
+      {hasNextPage && (
+        <Button disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+          {isFetchingNextPage ? "Loading…" : "Load more"}
+        </Button>
+      )}
+
+      <TokensDialog person={tokensOf} onClose={() => setTokensOf(null)} />
+      <Dialog
+        open={!!confirming}
+        onClose={() => setConfirming(null)}
+        title={
+          confirming?.action === "deactivate"
+            ? `Deactivate ${confirming.user.name}?`
+            : `Reset ${confirming?.user.name}'s access?`
+        }
+        description={
+          confirming?.action === "deactivate"
+            ? "They're signed out now and can't sign in again. Their API tokens and AI tools stop working, and they leave their team and lose any admin rights. Their initiatives and comments stay."
+            : "They're signed out everywhere, and their API tokens and AI tools stop working. They can sign in again. Use this for a lost device, or when their account was recreated at your identity provider."
+        }
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirming(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={access.isPending}
+              onClick={() =>
+                confirming && access.mutate({ id: confirming.user.id, action: confirming.action })
+              }
+            >
+              {confirming?.action === "deactivate" ? "Deactivate" : "Reset access"}
+            </Button>
+          </>
+        }
+      >
+        {null}
+      </Dialog>
     </div>
+  );
+}
+
+/** Someone's API tokens, so a leaked one can be revoked without cutting off the rest. */
+function TokensDialog({ person, onClose }: { person: User | null; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const id = person?.id ?? "";
+  const { data: tokens, error } = useQuery({
+    queryKey: queryKeys.userTokens(id),
+    queryFn: () => api.userTokens(id),
+    enabled: !!person,
+  });
+  const revoke = useMutation({
+    mutationFn: (tokenId: string) => api.revokeUserToken(id, tokenId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
+      toast({ tone: "success", message: "Token revoked" });
+    },
+    onError: (err) => toast({ tone: "error", message: err.message }),
+  });
+  return (
+    <Dialog
+      open={!!person}
+      onClose={onClose}
+      title={`${person?.name}'s API tokens`}
+      description="Scripts and AI tools that act as them. A revoked token stops working at once."
+      size="sm"
+      footer={
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      {error && <ErrorNote>{error.message}</ErrorNote>}
+      {!tokens && !error && <Skeleton className="h-10" />}
+      {tokens?.length === 0 && <p className="text-sm text-subtle">They have no API tokens.</p>}
+      <ul className="divide-y divide-border/70">
+        {tokens?.map((t) => (
+          <li key={t.id} className="flex items-center gap-3 py-2.5 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-foreground">{t.name ?? "Unnamed token"}</p>
+              <p className="text-xs text-subtle">
+                {t.scope === "write" ? "Read and write" : "Read only"} ·{" "}
+                {t.lastUsedAt ? `last used ${relativeTime(t.lastUsedAt)}` : "never used"} ·{" "}
+                {t.expiresAt ? `until ${formatDate(t.expiresAt)}` : "never expires"}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Revoke ${t.name ?? "unnamed token"}`}
+              disabled={revoke.isPending}
+              onClick={() => revoke.mutate(t.id)}
+            >
+              Revoke
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
   );
 }
 
@@ -295,20 +471,10 @@ function TeamsAdmin() {
   const invalidate = useInvalidateInitiatives();
   const toast = useToast();
   const { data: teams, isLoading } = useTeams();
-  const { data: users } = useUsers();
+  const { data: people } = useUserCounts();
   const { counts: perTeam } = useInitiativeCounts("team");
   const [merging, setMerging] = useState<Team | null>(null);
   const [target, setTarget] = useState("");
-
-  const counts = useMemo(() => {
-    const m = new Map<string, { members: number; initiatives: number }>();
-    for (const t of teams ?? []) m.set(t.id, { members: 0, initiatives: perTeam.of(t.id) });
-    for (const u of users ?? []) {
-      const entry = u.teamId ? m.get(u.teamId) : undefined;
-      if (entry) entry.members++;
-    }
-    return m;
-  }, [teams, users, perTeam]);
 
   const merge = useMutation({
     mutationFn: () => api.mergeTeam(merging!.id, target),
@@ -339,8 +505,8 @@ function TeamsAdmin() {
           <TeamRow
             key={t.id}
             team={t}
-            members={counts.get(t.id)?.members ?? 0}
-            initiatives={counts.get(t.id)?.initiatives ?? 0}
+            members={people?.perTeam[t.id] ?? 0}
+            initiatives={perTeam.of(t.id)}
             onMerge={() => {
               merge.reset();
               setMerging(t);
@@ -437,8 +603,8 @@ function PendingTeams() {
     queryKey: [...queryKeys.teams, "with-pending"],
     queryFn: api.listAllTeams,
   });
-  const { data: users } = useUsers();
   const pending = teams?.filter((t) => t.status === "pending") ?? [];
+  const personOf = useUsersById(pending.map((t) => t.createdBy));
   const decide = useMutation({
     mutationFn: async ({ team, approve }: { team: Team; approve: boolean }) => {
       if (approve) await api.approveTeam(team.id);
@@ -465,7 +631,7 @@ function PendingTeams() {
       </p>
       <ul className="mt-3 space-y-2">
         {pending.map((t) => {
-          const creator = users?.find((u) => u.id === t.createdBy);
+          const creator = personOf(t.createdBy);
           return (
             <li key={t.id} className="flex flex-wrap items-center gap-3 text-sm">
               <Avatar id={t.id} name={t.name} square />
@@ -646,14 +812,13 @@ interface Step {
 function SetupChecklist({ onImport }: { onImport: () => void }) {
   const { navigate } = useWorkspace();
   const { data: llm } = useLlmStatus();
-  const { data: users } = useUsers();
+  const { data: people } = useUserCounts();
   const { data: teams } = useTeams();
   const { counts: registered, data: countRows } = useInitiativeCounts("status");
   const [dismissed, setDismissed] = usePref("scry-admin-checklist-dismissed", false);
-  if (!llm || !users || !teams || !countRows) return null;
+  if (!llm || !people || !teams || !countRows) return null;
 
-  const withoutTeam = users.filter((u) => !u.teamId).length;
-  const admins = users.filter((u) => u.role === "admin").length;
+  const { withoutTeam, admins } = people;
   const steps: Step[] = [
     {
       id: "ai",
@@ -673,7 +838,7 @@ function SetupChecklist({ onImport }: { onImport: () => void }) {
       id: "people",
       title: "Get people signed in",
       hint: "Share the link — anyone in your identity provider can sign in and pick a team.",
-      done: users.length > 1,
+      done: people.total > 1,
     },
     {
       id: "teams",
@@ -718,6 +883,7 @@ function SetupChecklist({ onImport }: { onImport: () => void }) {
       <div
         className="mt-3 h-1 overflow-hidden rounded-full bg-border"
         role="progressbar"
+        aria-label="Setup steps done"
         aria-valuenow={doneCount}
         aria-valuemin={0}
         aria-valuemax={steps.length}
@@ -773,7 +939,7 @@ export function AdminView() {
   const setTab = (next: AdminTab) =>
     navigate({ tab: next === "people" ? "" : next }, { replace: true });
   const [importing, setImporting] = useState(false);
-  const { data: users } = useUsers();
+  const { data: people } = useUserCounts();
   const { data: teams } = useTeams();
 
   return (
@@ -784,7 +950,7 @@ export function AdminView() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "people", label: "People", count: users?.length },
+            { id: "people", label: "People", count: people?.total },
             {
               id: "teams",
               label: "Teams",

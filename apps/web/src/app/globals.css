@@ -130,7 +130,7 @@
   --status-progress: 167 139 250;
   --status-blocked: 248 113 113;
   --status-shipped: 52 211 153;
-  --status-cancelled: 113 113 122;
+  --status-cancelled: 148 148 158;
 
   color-scheme: dark;
 }
@@ -149,15 +149,16 @@
   --muted: 88 88 104;
   --subtle: 104 104 120; /* >= 4.5:1 on white and elevated */
   --accent: 79 70 229;
-  --accent-2: 8 145 178;
-  --warning: 180 83 9;
+  --accent-2: 14 104 130;
+  --warning: 154 70 8;
 
+  /* Dark enough to read as text on a 10% tint of themselves (4.5:1). */
   --status-idea: 100 100 120;
-  --status-planned: 37 99 235;
-  --status-progress: 124 58 237;
-  --status-blocked: 220 38 38;
-  --status-shipped: 5 150 105;
-  --status-cancelled: 113 113 122;
+  --status-planned: 29 78 216;
+  --status-progress: 109 40 217;
+  --status-blocked: 185 28 28;
+  --status-shipped: 4 112 80;
+  --status-cancelled: 88 88 98;
 
   color-scheme: light;
 }
@@ -182,14 +183,14 @@ body {
     --muted: 72 72 86;
     --subtle: 104 104 120;
     --accent: 79 70 229;
-    --accent-2: 8 145 178;
-    --warning: 180 83 9;
+    --accent-2: 14 104 130;
+    --warning: 154 70 8;
     --status-idea: 100 100 120;
-    --status-planned: 37 99 235;
-    --status-progress: 124 58 237;
-    --status-blocked: 220 38 38;
-    --status-shipped: 5 150 105;
-    --status-cancelled: 113 113 122;
+    --status-planned: 29 78 216;
+    --status-progress: 109 40 217;
+    --status-blocked: 185 28 28;
+    --status-shipped: 4 112 80;
+    --status-cancelled: 88 88 98;
     --card-shadow: none;
     --pop-shadow: none;
     color-scheme: light;

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { CalendarDays, CircleDot, GripVertical, Inbox, Users } from "lucide-react";
+import { CalendarDays, CircleDot, GripVertical, Lock, Inbox, Users } from "lucide-react";
 import {
   INITIATIVE_STATUSES,
   type Initiative,
@@ -104,6 +104,9 @@ function InitiativeCard({
         </p>
       )}
       <p className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+        {initiative.restricted && (
+          <Lock className="mr-1 inline h-3 w-3 text-subtle" aria-label="Restricted" />
+        )}
         {initiative.title}
       </p>
       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted">

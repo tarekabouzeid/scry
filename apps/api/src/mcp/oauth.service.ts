@@ -1,7 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { oauthClients, oauthCodes, oauthGrants, users, type Db } from "@scry/db";
 import { DB } from "../db/db.module";
@@ -16,6 +16,9 @@ import {
 
 const ACCESS_TTL_SECONDS = 60 * 60;
 const REFRESH_TTL_DAYS = 30;
+// A tool that lost the answer, or runs twice, retries within moments of a
+// rotation. An old token later than that has been copied.
+const REFRESH_RETRY_MS = 30_000;
 const CODE_TTL_MS = 5 * 60_000;
 const REQUEST_TTL_SECONDS = 10 * 60;
 
@@ -76,6 +79,27 @@ export class OAuthService {
     return createHash("sha256")
       .update(`scry:${purpose}:${this.config.getOrThrow<string>("SESSION_SECRET")}`)
       .digest();
+  }
+
+  // Refresh tokens carry their grant's id, signed, so a spent one can still be
+  // traced to its connection without keeping every old hash, and a made-up
+  // one can't be used to end somebody else's.
+  private refreshToken(grantId: string) {
+    const body = `${grantId}.${randomBytes(32).toString("base64url")}`;
+    return `scry_refresh_${body}.${this.refreshMac(body)}`;
+  }
+
+  private refreshMac(body: string) {
+    return createHmac("sha256", this.key("mcp-refresh")).update(body).digest("base64url");
+  }
+
+  /** The grant a refresh token was issued for, or null if we never issued it. */
+  private grantOf(raw: string): string | null {
+    const match = raw.match(/^scry_refresh_(([0-9a-f-]{36})\.[\w-]+)\.([\w-]+)$/);
+    if (!match) return null;
+    const expected = Buffer.from(this.refreshMac(match[1]!));
+    const given = Buffer.from(match[3]!);
+    return expected.length === given.length && timingSafeEqual(expected, given) ? match[2]! : null;
   }
 
   get issuer() {
@@ -312,10 +336,12 @@ export class OAuthService {
     if (!verifier || a.length !== b.length || !timingSafeEqual(a, b)) {
       throw new OAuthError("invalid_grant", "code_verifier doesn't match the code_challenge");
     }
-    const refreshToken = token("scry_refresh_");
+    const grantId = randomUUID();
+    const refreshToken = this.refreshToken(grantId);
     const [grant] = await this.db
       .insert(oauthGrants)
       .values({
+        id: grantId,
         clientId: client.id,
         userId: row.userId,
         scope: row.scope,
@@ -332,12 +358,15 @@ export class OAuthService {
       typeof body.client_id === "string" ? body.client_id : undefined,
     );
     if (!client) throw new OAuthError("invalid_client", "Unknown client_id", 401);
-    const next = token("scry_refresh_");
+    const grantId = this.grantOf(raw);
+    if (!grantId) throw new OAuthError("invalid_grant", "The refresh token is invalid or revoked");
+    const next = this.refreshToken(grantId);
     // Rotate atomically: the old refresh token works exactly once.
     const [grant] = await this.db
       .update(oauthGrants)
       .set({
         refreshTokenHash: hash(next),
+        refreshRotatedAt: new Date(),
         lastUsedAt: new Date(),
         expiresAt: new Date(Date.now() + REFRESH_TTL_DAYS * 86_400_000),
       })
@@ -350,8 +379,33 @@ export class OAuthService {
         ),
       )
       .returning();
-    if (!grant) throw new OAuthError("invalid_grant", "The refresh token is invalid or revoked");
+    if (!grant) {
+      await this.endIfReplayed(grantId, client.id, raw);
+      throw new OAuthError("invalid_grant", "The refresh token is invalid or revoked");
+    }
     return this.tokenResponse(grant.id, grant.userId, grant.scope, next);
+  }
+
+  /**
+   * A refresh token that was already swapped for a newer one is in two
+   * hands: we can't tell whose is the copy, so the connection ends and the
+   * person connects the tool again (OAuth 2.1 §4.3.1).
+   */
+  private async endIfReplayed(grantId: string, clientId: string, raw: string) {
+    const ended = await this.db
+      .update(oauthGrants)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(oauthGrants.id, grantId),
+          eq(oauthGrants.clientId, clientId),
+          ne(oauthGrants.refreshTokenHash, hash(raw)),
+          isNull(oauthGrants.revokedAt),
+          lt(oauthGrants.refreshRotatedAt, new Date(Date.now() - REFRESH_RETRY_MS)),
+        ),
+      )
+      .returning({ id: oauthGrants.id });
+    if (ended.length) this.logger.warn(`Spent refresh token replayed; ended grant ${grantId}`);
   }
 
   private async tokenResponse(grantId: string, userId: string, scope: string, refresh: string) {
@@ -404,6 +458,7 @@ export class OAuthService {
       .innerJoin(users, eq(users.id, oauthGrants.userId))
       .where(eq(oauthGrants.id, payload.gid));
     if (!row || row.grant.revokedAt || row.grant.userId !== payload.sub) return null;
+    if (row.user.deactivatedAt) return null;
     // Last used, at most once a minute (fire-and-forget).
     if (!row.grant.lastUsedAt || Date.now() - row.grant.lastUsedAt.getTime() > 60_000) {
       this.db

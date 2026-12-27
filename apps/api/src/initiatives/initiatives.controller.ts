@@ -48,20 +48,20 @@ export class InitiativesController {
 
   /** One page at a time; follow `nextCursor` for the rest. */
   @Get()
-  list(@Query() query: ListInitiativesQueryDto) {
-    return this.initiatives.list(query);
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListInitiativesQueryDto) {
+    return this.initiatives.list(user, query);
   }
 
   /** Totals per status or per team, with the same filters as the list. */
   @Get("counts")
-  counts(@Query() query: CountInitiativesQueryDto) {
-    return this.initiatives.counts(query);
+  counts(@CurrentUser() user: AuthenticatedUser, @Query() query: CountInitiativesQueryDto) {
+    return this.initiatives.counts(user, query);
   }
 
   /** Several initiatives by id (`ids=a,b,…`, at most 200), e.g. for linked work. */
   @Get("lookup")
-  lookup(@Query() query: LookupInitiativesQueryDto) {
-    return this.initiatives.lookup(query.ids);
+  lookup(@CurrentUser() user: AuthenticatedUser, @Query() query: LookupInitiativesQueryDto) {
+    return this.initiatives.lookup(user, query.ids);
   }
 
   /** Tags in use, for suggestions (e.g. following a tag). */
@@ -71,8 +71,8 @@ export class InitiativesController {
   }
 
   @Get(":id")
-  get(@Param("id", ParseUUIDPipe) id: string) {
-    return this.initiatives.getOrThrow(id);
+  get(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.initiatives.getOrThrow(user, id);
   }
 
   @Post()
@@ -139,8 +139,8 @@ export class InitiativesController {
   }
 
   @Get(":id/signals")
-  listSignals(@Param("id", ParseUUIDPipe) id: string) {
-    return this.signals.list(id);
+  listSignals(@CurrentUser() user: AuthenticatedUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.signals.list(user, id);
   }
 
   /** "We need this too" from the caller's team (idempotent; updates the note). */

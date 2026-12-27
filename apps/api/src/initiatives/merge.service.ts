@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { aliasedTable, and, desc, eq, inArray, or, type SQL } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { MergeRequest } from "@scry/shared";
 import {
   edges,
@@ -26,6 +26,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { AuditService } from "../audit/audit.service";
 import { canEditInitiative } from "../common/permissions";
 import { normalizeTags } from "../common/tags";
+import { RESTRICTED_MESSAGE, assertVisible } from "../common/visibility";
 import { InitiativesService } from "./initiatives.service";
 import { JobsService } from "../jobs/jobs.service";
 import { orderPair } from "../overlaps/pair";
@@ -94,8 +95,8 @@ export class MergeService {
   async merge(user: AuthenticatedUser, sourceId: string, targetId: string) {
     if (sourceId === targetId) throw new BadRequestException("Pick a different initiative");
     const [source, target] = await Promise.all([
-      this.initiatives.getOrThrow(sourceId),
-      this.initiatives.getOrThrow(targetId),
+      this.initiatives.getOrThrow(user, sourceId),
+      this.initiatives.getOrThrow(user, targetId),
     ]);
     if (!canEditInitiative(user, source)) {
       throw new ForbiddenException(
@@ -154,8 +155,8 @@ export class MergeService {
   async approve(user: AuthenticatedUser, requestId: string) {
     const request = await this.pendingOrThrow(requestId);
     const [source, target] = await Promise.all([
-      this.initiatives.getOrThrow(request.sourceId),
-      this.initiatives.getOrThrow(request.targetId),
+      this.initiatives.getOrThrow(user, request.sourceId),
+      this.initiatives.getOrThrow(user, request.targetId),
     ]);
     if (!canEditInitiative(user, target)) {
       throw new ForbiddenException("Only the owners of the initiative it would merge into decide");
@@ -185,8 +186,8 @@ export class MergeService {
   async decline(user: AuthenticatedUser, requestId: string) {
     const request = await this.pendingOrThrow(requestId);
     const [source, target] = await Promise.all([
-      this.initiatives.getOrThrow(request.sourceId),
-      this.initiatives.getOrThrow(request.targetId),
+      this.initiatives.getOrThrow(user, request.sourceId),
+      this.initiatives.getOrThrow(user, request.targetId),
     ]);
     if (!canEditInitiative(user, target)) {
       throw new ForbiddenException("Only the owners of the initiative it would merge into decide");
@@ -217,8 +218,8 @@ export class MergeService {
   async withdraw(user: AuthenticatedUser, requestId: string) {
     const request = await this.pendingOrThrow(requestId);
     const [source, target] = await Promise.all([
-      this.initiatives.getOrThrow(request.sourceId),
-      this.initiatives.getOrThrow(request.targetId),
+      this.initiatives.getOrThrow(user, request.sourceId),
+      this.initiatives.getOrThrow(user, request.targetId),
     ]);
     if (request.requestedBy !== user.id && !canEditInitiative(user, source)) {
       throw new ForbiddenException(
@@ -238,6 +239,7 @@ export class MergeService {
 
   /** Open requests from or into an initiative, as the viewer sees them. */
   async listFor(user: AuthenticatedUser, initiativeId: string): Promise<MergeRequest[]> {
+    await assertVisible(this.db, user, initiativeId);
     return this.requestViews(
       user,
       and(
@@ -248,9 +250,10 @@ export class MergeService {
   }
 
   private checkMergeable(
-    source: { mergedIntoId: string | null },
-    target: { mergedIntoId: string | null },
+    source: { mergedIntoId: string | null; restricted: boolean },
+    target: { mergedIntoId: string | null; restricted: boolean },
   ) {
+    if (source.restricted || target.restricted) throw new ConflictException(RESTRICTED_MESSAGE);
     if (source.mergedIntoId) throw new ConflictException("This initiative was already merged");
     if (target.mergedIntoId) {
       throw new BadRequestException(
@@ -398,26 +401,44 @@ export class MergeService {
     const sourceId = source.id;
     const targetId = target.id;
     const now = new Date();
-    const edgeRows = await this.db
-      .select()
-      .from(edges)
-      .where(
-        or(
-          inArray(edges.fromInitiativeId, [sourceId, targetId]),
-          inArray(edges.toInitiativeId, [sourceId, targetId]),
-        ),
+    const { moved, dropped } = await this.db.transaction(async (tx) => {
+      // Lock the pair, always in the same order, and look again: someone may
+      // have merged either of them since it was checked.
+      const locked = await tx
+        .select({
+          id: initiatives.id,
+          mergedIntoId: initiatives.mergedIntoId,
+          restricted: initiatives.restricted,
+        })
+        .from(initiatives)
+        .where(inArray(initiatives.id, [sourceId, targetId]))
+        .orderBy(initiatives.id)
+        .for("update");
+      const [lockedSource, lockedTarget] = [sourceId, targetId].map((id) =>
+        locked.find((r) => r.id === id),
       );
-    const ends = [...new Set(edgeRows.flatMap((e) => [e.fromInitiativeId, e.toInitiativeId]))];
-    const teamRows = ends.length
-      ? await this.db
-          .select({ id: initiatives.id, teamId: initiatives.teamId })
-          .from(initiatives)
-          .where(inArray(initiatives.id, ends))
-      : [];
-    const teamOf = new Map(teamRows.map((r) => [r.id, r.teamId]));
-    const { moved, dropped } = repointEdges(edgeRows, sourceId, targetId, (id) => teamOf.get(id));
+      if (!lockedSource || !lockedTarget) throw new NotFoundException("Initiative not found");
+      this.checkMergeable(lockedSource, lockedTarget);
 
-    await this.db.transaction(async (tx) => {
+      const edgeRows = await tx
+        .select()
+        .from(edges)
+        .where(
+          or(
+            inArray(edges.fromInitiativeId, [sourceId, targetId]),
+            inArray(edges.toInitiativeId, [sourceId, targetId]),
+          ),
+        );
+      const ends = [...new Set(edgeRows.flatMap((e) => [e.fromInitiativeId, e.toInitiativeId]))];
+      const teamRows = ends.length
+        ? await tx
+            .select({ id: initiatives.id, teamId: initiatives.teamId })
+            .from(initiatives)
+            .where(inArray(initiatives.id, ends))
+        : [];
+      const teamOf = new Map(teamRows.map((r) => [r.id, r.teamId]));
+      const { moved, dropped } = repointEdges(edgeRows, sourceId, targetId, (id) => teamOf.get(id));
+
       await tx
         .update(initiatives)
         .set({ status: "cancelled", mergedIntoId: targetId, mergedAt: now, updatedAt: now })
@@ -469,20 +490,33 @@ export class MergeService {
         .where(eq(initiativeSignals.initiativeId, sourceId));
       const carried = signals
         .filter((s) => s.teamId !== target.teamId)
-        .map(({ userId, teamId, note, createdAt }) => ({ userId, teamId, note, createdAt }));
+        .map(({ userId, teamId, note, createdAt, confirmedAt }) => ({
+          userId,
+          teamId,
+          note,
+          createdAt,
+          confirmedAt,
+        }));
       if (source.teamId !== target.teamId) {
         carried.push({
           userId: source.contactPerson,
           teamId: source.teamId,
           note: `Merged from “${source.title}”`,
           createdAt: now,
+          confirmedAt: now,
         });
       }
       if (carried.length) {
         await tx
           .insert(initiativeSignals)
           .values(carried.map((s) => ({ ...s, initiativeId: targetId })))
-          .onConflictDoNothing();
+          // Asked for both: one signal, as current as the later of the two.
+          .onConflictDoUpdate({
+            target: [initiativeSignals.initiativeId, initiativeSignals.userId],
+            set: {
+              confirmedAt: sql`greatest(${initiativeSignals.confirmedAt}, excluded.confirmed_at)`,
+            },
+          });
       }
 
       // The pair's overlap is settled by this merge; the duplicate's others are moot.
@@ -515,6 +549,7 @@ export class MergeService {
             or(eq(mergeRequests.sourceId, sourceId), eq(mergeRequests.targetId, sourceId)),
           ),
         );
+      return { moved, dropped };
     });
 
     const [sourceTeam, targetTeam] = await this.teamNames(source.teamId, target.teamId);
@@ -573,6 +608,6 @@ export class MergeService {
 
     // The survivor now carries the duplicate's relationships and demand.
     this.jobs.enqueueTldr(targetId, ...moved.map((m) => (m.from === targetId ? m.to : m.from)));
-    return this.initiatives.getOrThrow(targetId);
+    return this.initiatives.getOrThrow(user, targetId);
   }
 }

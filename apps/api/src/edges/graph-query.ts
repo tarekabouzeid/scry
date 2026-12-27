@@ -1,29 +1,11 @@
 import { BadRequestException } from "@nestjs/common";
+import { parseIds } from "../common/ids";
 import { MAX_HOPS, NEIGHBOURHOOD_MAX } from "@scry/db";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const MAX_EDGE_LOOKUP_IDS = 200;
-
 /** `?initiativeIds=a,b,…` → ids; required, since nothing should need every edge. */
-export function parseInitiativeIds(raw: string | undefined): string[] {
-  const ids = [
-    ...new Set(
-      (raw ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ];
-  if (ids.length === 0) throw new BadRequestException("initiativeIds is required");
-  if (ids.length > MAX_EDGE_LOOKUP_IDS) {
-    throw new BadRequestException(`At most ${MAX_EDGE_LOOKUP_IDS} initiativeIds at a time`);
-  }
-  if (!ids.every((id) => UUID.test(id))) {
-    throw new BadRequestException("initiativeIds must be initiative ids");
-  }
-  return ids;
-}
+export const parseInitiativeIds = (raw: string | undefined) => parseIds(raw, "initiativeIds");
 
 export interface NeighbourhoodQuery {
   initiativeId?: string;

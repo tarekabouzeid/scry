@@ -10,8 +10,22 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import type { Initiative, InitiativePage, Overlap, Team, User } from "@scry/shared";
-import { api, ApiError, type InitiativeFilters, type InitiativeListQuery } from "./api";
+import type {
+  DirectoryUser,
+  Initiative,
+  InitiativePage,
+  Overlap,
+  Team,
+  User,
+  UserPage,
+} from "@scry/shared";
+import {
+  api,
+  ApiError,
+  type InitiativeFilters,
+  type InitiativeListQuery,
+  type UserListQuery,
+} from "./api";
 
 /** Drop empty filters so the same view always makes the same cache key. */
 function compact<T extends object>(query: T): T {
@@ -42,6 +56,8 @@ export const queryKeys = {
   subscriptions: ["subscriptions"] as const,
   tags: ["tags"] as const,
   tokens: ["tokens"] as const,
+  userTokens: (userId: string) => ["tokens", userId] as const,
+  preferences: ["preferences"] as const,
   llmStatus: ["llm-status"] as const,
   brief: (days: number, unit: string) => ["brief", days, unit] as const,
   signals: (id: string) => ["signals", id] as const,
@@ -65,16 +81,55 @@ export const INITIATIVE_KEYS = [
   ["tags"],
 ] as const;
 
-export function useUsers() {
-  return useQuery({ queryKey: queryKeys.users, queryFn: api.listUsers, staleTime: 60_000 });
+/** People page by page, by name: there can be thousands, so nothing loads everyone. */
+export function useUserPages(query: Omit<UserListQuery, "cursor">) {
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.users, "list", compact(query)],
+    queryFn: ({ pageParam }) => api.listUsers({ ...query, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
 }
 
-export function useUserLookup() {
-  const { data } = useUsers();
+/** Everyone in one team, for picking a contact. */
+export function useTeamPeople(teamId: string, options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: [...queryKeys.users, "team", teamId],
+    queryFn: async () => {
+      const people: User[] = [];
+      let cursor: string | undefined;
+      do {
+        const page: UserPage = await api.listUsers({ teamId, limit: 200, cursor });
+        people.push(...page.items);
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      return people;
+    },
+    enabled: !!teamId && (options.enabled ?? true),
+    staleTime: 60_000,
+  });
+}
+
+/** Names for these people (contacts, submitters). */
+export function useUsersById(ids: readonly (string | null | undefined)[]) {
+  const key = [...new Set(ids.filter((id): id is string => !!id))].sort().slice(0, 200).join(",");
+  const { data } = useQuery({
+    queryKey: [...queryKeys.users, "by-id", key],
+    queryFn: () => api.lookupUsers(key.split(",")),
+    enabled: !!key,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  });
   return useMemo(() => {
-    const byId = new Map<string, User>((data ?? []).map((u) => [u.id, u]));
-    return (id: string) => byId.get(id);
+    const byId = new Map<string, DirectoryUser>((data ?? []).map((u) => [u.id, u]));
+    return (id: string | null | undefined) => (id ? byId.get(id) : undefined);
   }, [data]);
+}
+
+/** How many people there are (admins only). */
+export function useUserCounts() {
+  return useQuery({ queryKey: [...queryKeys.users, "counts"], queryFn: api.userCounts });
 }
 
 /** The strongest open overlaps (the api caps it at 100), for reviewing them. */

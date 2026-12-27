@@ -13,13 +13,15 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:
+        {{- include "scry.podSecurity" . | nindent 8 }}
+        runAsUser: 1000
       containers:
         - name: migrate
           image: "{{ .Values.image.registry }}/scry-api:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["node", "node_modules/@scry/db/dist/migrate.js"]
+          securityContext:
+            {{- include "scry.containerSecurity" . | nindent 12 }}
           envFrom:
-            - configMapRef:
-                name: {{ include "scry.fullname" . }}-config
-            - secretRef:
-                name: {{ include "scry.secretName" . }}
+            {{- include "scry.apiEnvFrom" . | nindent 12 }}

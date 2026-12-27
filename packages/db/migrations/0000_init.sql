@@ -32,11 +32,16 @@ CREATE TABLE "users" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"name" text NOT NULL,
 	"email" text NOT NULL,
+	"oidc_issuer" text,
+	"oidc_subject" text,
 	"employee_id" text,
 	"team_id" uuid,
 	"role" "user_role" DEFAULT 'member' NOT NULL,
 	"team_admin" boolean DEFAULT false NOT NULL,
 	"tour_seen_at" timestamp with time zone,
+	"email_notifications" boolean DEFAULT false NOT NULL,
+	"deactivated_at" timestamp with time zone,
+	"sessions_valid_from" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "users_email_unique" UNIQUE("email")
@@ -55,6 +60,7 @@ CREATE TABLE "initiatives" (
 	"target_date" date,
 	"tags" text[] DEFAULT '{}' NOT NULL,
 	"external_link" text,
+	"restricted" boolean DEFAULT false NOT NULL,
 	"hold_reason" text,
 	"embedding" vector,
 	"embedding_key" text,
@@ -93,6 +99,7 @@ CREATE TABLE "chat_sessions" (
 	"user_id" uuid NOT NULL,
 	"title" text,
 	"registered_initiative_id" uuid,
+	"registering_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -272,6 +279,7 @@ CREATE TABLE "oauth_grants" (
 	"user_id" uuid NOT NULL,
 	"scope" text NOT NULL,
 	"refresh_token_hash" text NOT NULL,
+	"refresh_rotated_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"last_used_at" timestamp with time zone,
 	"expires_at" timestamp with time zone NOT NULL,
@@ -325,6 +333,7 @@ ALTER TABLE "oauth_codes" ADD CONSTRAINT "oauth_codes_user_id_users_id_fk" FOREI
 ALTER TABLE "oauth_grants" ADD CONSTRAINT "oauth_grants_client_id_oauth_clients_id_fk" FOREIGN KEY ("client_id") REFERENCES "public"."oauth_clients"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "oauth_grants" ADD CONSTRAINT "oauth_grants_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "oauth_grants" ADD CONSTRAINT "oauth_grants_revoked_by_users_id_fk" FOREIGN KEY ("revoked_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "users_oidc_identity" ON "users" USING btree ("oidc_issuer","oidc_subject");--> statement-breakpoint
 CREATE INDEX "initiatives_updated_idx" ON "initiatives" USING btree ("updated_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "initiatives_team_updated_idx" ON "initiatives" USING btree ("team_id","updated_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "initiatives_status_updated_idx" ON "initiatives" USING btree ("status","updated_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);--> statement-breakpoint
@@ -339,6 +348,8 @@ CREATE INDEX "initiatives_tags_idx" ON "initiatives" USING gin ("tags");--> stat
 CREATE INDEX "edges_from_idx" ON "edges" USING btree ("from_initiative_id");--> statement-breakpoint
 CREATE INDEX "edges_to_idx" ON "edges" USING btree ("to_initiative_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "edges_pair_unique" ON "edges" USING btree (least("from_initiative_id", "to_initiative_id"),greatest("from_initiative_id", "to_initiative_id"));--> statement-breakpoint
+CREATE INDEX "chat_messages_session_idx" ON "chat_messages" USING btree ("session_id","created_at");--> statement-breakpoint
+CREATE INDEX "chat_sessions_user_idx" ON "chat_sessions" USING btree ("user_id","updated_at");--> statement-breakpoint
 CREATE INDEX "activity_initiative_idx" ON "activity" USING btree ("initiative_id","created_at");--> statement-breakpoint
 CREATE INDEX "activity_status_changed_idx" ON "activity" USING btree ("created_at") WHERE "activity"."kind" = 'status_changed';--> statement-breakpoint
 CREATE INDEX "comments_initiative_idx" ON "comments" USING btree ("initiative_id","created_at");--> statement-breakpoint

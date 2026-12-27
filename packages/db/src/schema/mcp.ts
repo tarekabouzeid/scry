@@ -52,6 +52,7 @@ export const oauthGrants = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     scope: text("scope").notNull(),
     refreshTokenHash: text("refresh_token_hash").notNull().unique(),
+    refreshRotatedAt: timestamp("refresh_rotated_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

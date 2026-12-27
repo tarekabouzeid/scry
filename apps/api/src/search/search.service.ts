@@ -14,7 +14,9 @@ import {
 import { Subject } from "rxjs";
 import type { MessageEvent } from "@nestjs/common";
 import { DB } from "../db/db.module";
-import { LlmService, type LlmCaller } from "../llm/llm.service";
+import { LlmService } from "../llm/llm.service";
+import type { AuthenticatedUser } from "../auth/types";
+import { visibleTo } from "../common/visibility";
 import type { SearchResult } from "./types";
 import { withVectorScan } from "./vector-scan";
 
@@ -27,12 +29,11 @@ export class SearchService {
 
   /** Vector-only semantic search over initiative embeddings. */
   async searchSimilarInitiatives(
+    user: AuthenticatedUser,
     queryText: string,
     topK = 10,
-    filters?: { teamId?: string },
-    caller?: LlmCaller,
   ): Promise<SearchResult[]> {
-    const { embedding: queryEmbedding, key } = await this.llm.embedKeyed(queryText, caller);
+    const { embedding: queryEmbedding, key } = await this.llm.embedKeyed(queryText, user);
     // Found through the HNSW index's halfvec distance, then scored and
     // re-sorted by the exact one, so scores don't shift with the index.
     const distance = cosineDistance(initiatives.embedding, queryEmbedding);
@@ -43,8 +44,8 @@ export class SearchService {
       sameVectorSize(queryEmbedding.length),
       // …nor can vectors from another model of the same size.
       eq(initiatives.embeddingKey, key),
-      filters?.teamId ? eq(initiatives.teamId, filters.teamId) : undefined,
-    ].filter((c): c is NonNullable<typeof c> => c !== undefined);
+      visibleTo(user),
+    ];
 
     const found = await withVectorScan(this.db, topK, (tx) =>
       tx
@@ -67,10 +68,10 @@ export class SearchService {
    * the same strong/weak bars as Ask Scry. Merged duplicates and cancelled
    * work are left out: pointing at them wouldn't help anyone.
    */
-  async similarTo(text: string, caller?: LlmCaller) {
+  async similarTo(user: AuthenticatedUser, text: string) {
     const [{ strongMatch, weakMatch }, results] = await Promise.all([
       this.llm.thresholds(),
-      this.searchSimilarInitiatives(text, 8, undefined, caller),
+      this.searchSimilarInitiatives(user, text, 8),
     ]);
     return results
       .filter(
@@ -96,6 +97,7 @@ export class SearchService {
    * with the seed it was reached through (the first, in the order given).
    */
   async getRelatedInitiatives(
+    user: AuthenticatedUser,
     seedIds: string[],
     edgeTypes: EdgeType[] = ALL_EDGE_TYPES,
     maxHops = 1,
@@ -107,9 +109,12 @@ export class SearchService {
       .select(initiativePublicColumns)
       .from(initiatives)
       .where(
-        inArray(
-          initiatives.id,
-          related.map((r) => r.id),
+        and(
+          inArray(
+            initiatives.id,
+            related.map((r) => r.id),
+          ),
+          visibleTo(user),
         ),
       );
 
@@ -126,19 +131,14 @@ export class SearchService {
    * agent can cite evidence instead of asserting overlap it can't point to.
    */
   async hybridSearch(
+    user: AuthenticatedUser,
     queryText: string,
     topK = 10,
     expandHops = 1,
-    caller?: LlmCaller,
     onPhase?: (event: { phase: string; data?: unknown }) => void,
   ): Promise<SearchResult[]> {
     onPhase?.({ phase: "embedding" });
-    const seeds = await this.searchSimilarInitiatives(
-      queryText,
-      Math.min(topK, 5),
-      undefined,
-      caller,
-    );
+    const seeds = await this.searchSimilarInitiatives(user, queryText, Math.min(topK, 5));
     onPhase?.({ phase: "vector_search", data: { matches: seeds.length } });
 
     const byId = new Map<string, SearchResult>();
@@ -156,6 +156,7 @@ export class SearchService {
     const seedRank = new Map(seeds.map((seed, i) => [seed.initiative.id, i]));
     const related = (
       await this.getRelatedInitiatives(
+        user,
         seeds.map((seed) => seed.initiative.id),
         ALL_EDGE_TYPES,
         expandHops,
@@ -187,14 +188,14 @@ export class SearchService {
 
   /** Same as hybridSearch, but streamed as SSE-ready phase events. */
   hybridSearchStream(
+    user: AuthenticatedUser,
     queryText: string,
     topK: number,
     expandHops: number,
-    caller?: LlmCaller,
   ): Subject<MessageEvent> {
     const subject = new Subject<MessageEvent>();
 
-    this.hybridSearch(queryText, topK, expandHops, caller, (event) => {
+    this.hybridSearch(user, queryText, topK, expandHops, (event) => {
       subject.next({ type: event.phase, data: event.data ?? {} });
     })
       .then((results) => {

@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { desc, eq } from "drizzle-orm";
 import { activity, users, type Db } from "@scry/db";
 import { DB } from "../db/db.module";
+import { assertVisible, type Viewer } from "../common/visibility";
 
 export type ActivityKind = (typeof activity.$inferInsert)["kind"];
 
@@ -28,7 +29,8 @@ export class ActivityService {
     }
   }
 
-  async list(initiativeId: string) {
+  async list(viewer: Viewer, initiativeId: string) {
+    await assertVisible(this.db, viewer, initiativeId);
     return this.db
       .select({
         id: activity.id,

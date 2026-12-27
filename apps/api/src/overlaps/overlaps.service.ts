@@ -1,4 +1,11 @@
-import { ForbiddenException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import {
+  ForbiddenException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from "@nestjs/common";
 import { and, cosineDistance, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   edges,
@@ -10,6 +17,7 @@ import {
   type Db,
 } from "@scry/db";
 import { DB } from "../db/db.module";
+import { lockShared } from "../common/visibility";
 import { withVectorScan } from "../search/vector-scan";
 import type { AuthenticatedUser } from "../auth/types";
 import { ActivityService } from "../activity/activity.service";
@@ -50,6 +58,8 @@ export class OverlapsService {
       .where(eq(initiatives.id, initiativeId))
       .limit(1);
     if (!subject?.embedding || !subject.embeddingKey || subject.status === "cancelled") return 0;
+    // Flagging it would tell another team it exists.
+    if (subject.restricted) return 0;
 
     // Walks the HNSW index (halfvec distance, same-size predicate); the
     // threshold and order use the exact distance.
@@ -65,6 +75,7 @@ export class OverlapsService {
             tags: initiatives.tags,
             submittedBy: initiatives.submittedBy,
             contactPerson: initiatives.contactPerson,
+            restricted: initiatives.restricted,
             distance,
           })
           .from(initiatives)
@@ -78,6 +89,7 @@ export class OverlapsService {
               // point of Scry is catching collisions *across* teams.
               ne(initiatives.teamId, subject.teamId),
               notInArray(initiatives.status, ["cancelled"]),
+              eq(initiatives.restricted, false),
               sql`(${distance}) <= ${maxDistance}`,
             ),
           )
@@ -115,17 +127,26 @@ export class OverlapsService {
       const score = 1 - Number(other.distance);
       const [a, b] = orderPair(subject.id, other.id);
       const inserted = await this.db
-        .insert(overlaps)
-        .values({ initiativeAId: a, initiativeBId: b, score })
-        .onConflictDoUpdate({
-          target: [overlaps.initiativeAId, overlaps.initiativeBId],
-          // Keep a human's dismissal; just refresh the score.
-          set: { score, updatedAt: new Date() },
+        .transaction(async (tx) => {
+          await lockShared(tx, [a, b]);
+          return tx
+            .insert(overlaps)
+            .values({ initiativeAId: a, initiativeBId: b, score })
+            .onConflictDoUpdate({
+              target: [overlaps.initiativeAId, overlaps.initiativeBId],
+              // Keep a human's dismissal; just refresh the score.
+              set: { score, updatedAt: new Date() },
+            })
+            .returning({
+              id: overlaps.id,
+              createdAt: overlaps.createdAt,
+              updatedAt: overlaps.updatedAt,
+            });
         })
-        .returning({
-          id: overlaps.id,
-          createdAt: overlaps.createdAt,
-          updatedAt: overlaps.updatedAt,
+        .catch((err: unknown) => {
+          // Restricted or deleted since it was found: nothing to flag.
+          if (err instanceof HttpException) return [];
+          throw err;
         });
       const row = inserted[0];
       // createdAt === updatedAt only on the first insert — only then announce it.

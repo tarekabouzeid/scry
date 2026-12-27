@@ -12,7 +12,7 @@ describe("parseInitiativeIds", () => {
   it("requires at least one id, at most 200, all ids", () => {
     expect(() => parseInitiativeIds(undefined)).toThrow("initiativeIds is required");
     expect(() => parseInitiativeIds("")).toThrow("initiativeIds is required");
-    expect(() => parseInitiativeIds("nope")).toThrow("must be initiative ids");
+    expect(() => parseInitiativeIds("nope")).toThrow("initiativeIds must be ids");
     const many = Array.from(
       { length: 201 },
       (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,

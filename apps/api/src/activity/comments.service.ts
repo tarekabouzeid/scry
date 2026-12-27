@@ -2,6 +2,7 @@ import { ForbiddenException, Inject, Injectable, NotFoundException } from "@nest
 import { asc, eq } from "drizzle-orm";
 import { comments, initiatives, users, type Db } from "@scry/db";
 import { DB } from "../db/db.module";
+import { assertVisible, canSee, type Viewer } from "../common/visibility";
 import type { AuthenticatedUser } from "../auth/types";
 import { ActivityService } from "./activity.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -23,7 +24,8 @@ export class CommentsService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async list(initiativeId: string) {
+  async list(viewer: Viewer, initiativeId: string) {
+    await assertVisible(this.db, viewer, initiativeId);
     return this.db
       .select(commentColumns)
       .from(comments)
@@ -38,7 +40,9 @@ export class CommentsService {
       .from(initiatives)
       .where(eq(initiatives.id, initiativeId))
       .limit(1);
-    if (!initiative) throw new NotFoundException("Initiative not found");
+    if (!initiative || !canSee(user, initiative)) {
+      throw new NotFoundException("Initiative not found");
+    }
 
     const [row] = await this.db
       .insert(comments)

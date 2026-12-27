@@ -30,6 +30,7 @@ function initiative(id: string, title: string) {
     tags: [],
     externalLink: null,
     holdReason: null,
+    restricted: false,
     mergedIntoId: null,
     mergedAt: null,
     tldr: null,

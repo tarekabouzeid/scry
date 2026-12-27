@@ -35,9 +35,17 @@ spec:
         {{- include "scry.labels" . | nindent 8 }}
         app.kubernetes.io/component: redis
     spec:
+      securityContext:
+        {{- include "scry.podSecurity" . | nindent 8 }}
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: redis
           image: {{ .Values.redis.image | quote }}
+          securityContext:
+            {{- include "scry.containerSecurity" . | nindent 12 }}
           ports:
             - containerPort: 6379
           volumeMounts:

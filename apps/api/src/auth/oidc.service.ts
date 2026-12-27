@@ -194,24 +194,28 @@ export class OidcService implements OnModuleInit {
     });
     const claims = tokens.claims();
     if (!claims) throw new Error("OIDC provider did not return an ID token");
-    return this.claimsFromIdToken(claims);
+    return claimsFromIdToken(claims);
   }
+}
 
-  private claimsFromIdToken(claims: oidc.IDToken): OidcClaims {
-    const email = claims.email;
-    if (typeof email !== "string") {
-      throw new Error("OIDC provider did not return an email claim");
-    }
-    return {
-      sub: String(claims.sub),
-      email,
-      name: typeof claims.name === "string" ? claims.name : undefined,
-      employeeId:
-        typeof claims.employee_id === "string"
-          ? claims.employee_id
-          : typeof claims.employeeId === "string"
-            ? claims.employeeId
-            : undefined,
-    };
+/** The parts of an ID token Scry uses to know who signed in. */
+export function claimsFromIdToken(claims: oidc.IDToken): OidcClaims {
+  const email = claims.email;
+  if (typeof email !== "string") {
+    throw new Error("OIDC provider did not return an email claim");
   }
+  return {
+    iss: claims.iss,
+    sub: String(claims.sub),
+    email,
+    // Some providers send it as a string; many leave it out altogether.
+    emailVerified: claims.email_verified !== false && String(claims.email_verified) !== "false",
+    name: typeof claims.name === "string" ? claims.name : undefined,
+    employeeId:
+      typeof claims.employee_id === "string"
+        ? claims.employee_id
+        : typeof claims.employeeId === "string"
+          ? claims.employeeId
+          : undefined,
+  };
 }

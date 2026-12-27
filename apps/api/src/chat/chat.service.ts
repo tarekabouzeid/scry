@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { tool } from "ai";
 import { z } from "zod";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@scry/db";
 import { ideaFromConversation, type ChatActivity } from "@scry/shared";
 import { DB } from "../db/db.module";
+import { visibleTo } from "../common/visibility";
 import { LlmService } from "../llm/llm.service";
 import { SearchService } from "../search/search.service";
 import { InitiativesService } from "../initiatives/initiatives.service";
@@ -180,7 +181,10 @@ export class ChatService {
   }
 
   /** The initiatives earlier replies cited, so the agent can refer back to them. */
-  private async mentionedEarlier(messages: { evidence: ChatMessageEvidence[] | null }[]) {
+  private async mentionedEarlier(
+    user: AuthenticatedUser,
+    messages: { evidence: ChatMessageEvidence[] | null }[],
+  ) {
     const ids = [
       ...new Set(messages.flatMap((m) => (m.evidence ?? []).map((e) => e.initiativeId))),
     ];
@@ -188,7 +192,7 @@ export class ChatService {
     return this.db
       .select({ id: initiatives.id, title: initiatives.title })
       .from(initiatives)
-      .where(inArray(initiatives.id, ids.slice(-20)));
+      .where(and(inArray(initiatives.id, ids.slice(-20)), visibleTo(user)));
   }
 
   /**
@@ -219,7 +223,7 @@ export class ChatService {
         }),
         execute: async ({ query }) => {
           onActivity({ tool: "search_initiatives", query });
-          const results = (await this.search.hybridSearch(query, 5, 1, user)).filter(
+          const results = (await this.search.hybridSearch(user, query, 5, 1)).filter(
             (r) => r.initiative.id !== session.registeredInitiativeId,
           );
           const classification = this.classify(results, await this.llm.thresholds());
@@ -250,7 +254,7 @@ export class ChatService {
         description: "The details of one initiative, by the id a search or earlier reply gave.",
         inputSchema: z.object({ id: z.string().describe("The initiative's id.") }),
         execute: async ({ id }) => {
-          const details = await this.initiativeDetails(id);
+          const details = await this.initiativeDetails(user, id);
           if (!details) return { error: "No initiative with that id." };
           onActivity({ tool: "get_initiative", title: details.title });
           if (!turn.found.has(id)) turn.found.set(id, { id, title: details.title, evidence: null });
@@ -277,7 +281,7 @@ export class ChatService {
   }
 
   /** One initiative as the agent sees it: names, not ids. */
-  private async initiativeDetails(id: string) {
+  private async initiativeDetails(user: AuthenticatedUser, id: string) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
     const [row] = await this.db
       .select({
@@ -295,7 +299,7 @@ export class ChatService {
       .from(initiatives)
       .leftJoin(teams, eq(teams.id, initiatives.teamId))
       .leftJoin(users, eq(users.id, initiatives.contactPerson))
-      .where(eq(initiatives.id, id))
+      .where(and(eq(initiatives.id, id), visibleTo(user)))
       .limit(1);
     if (!row) return null;
     return {
@@ -328,9 +332,9 @@ export class ChatService {
     );
     const lastSearch = [...messages].reverse().find((m) => m.searchQuery)?.searchQuery ?? null;
     const [mentioned, registered] = await Promise.all([
-      this.mentionedEarlier(messages),
+      this.mentionedEarlier(user, messages),
       session.registeredInitiativeId
-        ? this.initiativeDetails(session.registeredInitiativeId)
+        ? this.initiativeDetails(user, session.registeredInitiativeId)
         : null,
     ]);
 
@@ -465,15 +469,41 @@ export class ChatService {
     if (session.registeredInitiativeId) {
       throw new ConflictException("This chat's idea is already registered");
     }
-    const initiative = await this.initiatives.create(user, dto, {
-      activityKind: "registered_from_chat",
-      chatSessionId: session.id,
-    });
-    await this.db
+    // One request at a time per chat. The hold runs out after a minute in
+    // case the api stopped half-way.
+    const [held] = await this.db
       .update(chatSessions)
-      .set({ registeredInitiativeId: initiative.id, updatedAt: new Date() })
-      .where(eq(chatSessions.id, session.id));
-    return initiative;
+      .set({ registeringAt: new Date() })
+      .where(
+        and(
+          eq(chatSessions.id, session.id),
+          isNull(chatSessions.registeredInitiativeId),
+          or(
+            isNull(chatSessions.registeringAt),
+            lt(chatSessions.registeringAt, new Date(Date.now() - 60_000)),
+          ),
+        ),
+      )
+      .returning({ id: chatSessions.id });
+    if (!held) throw new ConflictException("This chat's idea is already being registered");
+
+    let registeredInitiativeId: string | undefined;
+    try {
+      const initiative = await this.initiatives.create(user, dto, {
+        activityKind: "registered_from_chat",
+        chatSessionId: session.id,
+      });
+      registeredInitiativeId = initiative.id;
+      return initiative;
+    } finally {
+      await this.db
+        .update(chatSessions)
+        .set({
+          registeringAt: null,
+          ...(registeredInitiativeId && { registeredInitiativeId, updatedAt: new Date() }),
+        })
+        .where(eq(chatSessions.id, session.id));
+    }
   }
 
   /**

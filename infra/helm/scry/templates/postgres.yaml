@@ -35,14 +35,25 @@ spec:
         {{- include "scry.labels" . | nindent 8 }}
         app.kubernetes.io/component: postgres
     spec:
+      securityContext:
+        {{- include "scry.podSecurity" . | nindent 8 }}
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: postgres
           image: {{ .Values.postgres.image | quote }}
+          securityContext:
+            {{- include "scry.containerSecurity" . | nindent 12 }}
           env:
             - name: POSTGRES_USER
               value: scry
             - name: POSTGRES_PASSWORD
-              value: scry
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "scry.postgresSecretName" . }}
+                  key: POSTGRES_PASSWORD
             - name: POSTGRES_DB
               value: scry
           ports:

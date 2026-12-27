@@ -33,7 +33,7 @@ export class SessionService {
       if (typeof payload.sub !== "string" || typeof payload.role !== "string") {
         return null;
       }
-      return { sub: payload.sub, role: payload.role as SessionClaims["role"] };
+      return { sub: payload.sub, role: payload.role as SessionClaims["role"], iat: payload.iat };
     } catch {
       return null;
     }

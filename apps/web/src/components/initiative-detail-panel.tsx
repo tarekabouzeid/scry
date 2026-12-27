@@ -45,7 +45,7 @@ import {
   useLlmStatus,
   useOverlapsFor,
   useTeamLookup,
-  useUserLookup,
+  useUsersById,
 } from "@/lib/queries";
 import {
   EDGE_LABEL,
@@ -56,7 +56,7 @@ import {
   relativeTime,
 } from "@/lib/format";
 import { linkTo } from "@/lib/url-state";
-import { StatusBadge, Tag, TierBadge } from "./ui/badge";
+import { RestrictedBadge, StatusBadge, Tag, TierBadge } from "./ui/badge";
 import { Avatar } from "./ui/avatar";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -160,6 +160,7 @@ function AddRelationship({ from, onDone }: { from: Initiative; onDone: () => voi
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-xs text-muted">This initiative</span>
         <Select
+          aria-label="Relationship"
           value={type}
           onChange={(e) => setType(e.target.value as EdgeType)}
           className="flex-1"
@@ -338,7 +339,7 @@ function describeActivity(entry: ActivityEntry): ReactNode {
         </>
       );
     case "updated":
-      return `edited ${(d.fields as string[] | undefined)?.join(", ") ?? "details"}`;
+      return `edited ${(d.fields as string[] | undefined)?.map((f) => (f === "restricted" ? "who can see it" : f)).join(", ") ?? "details"}`;
     case "edge_added":
     case "edge_removed": {
       const meta = EDGE_LABEL[d.type as EdgeType];
@@ -666,7 +667,6 @@ export function InitiativeDetailPanel({
 }) {
   const { user, openEdit } = useWorkspace();
   const teamOf = useTeamLookup();
-  const userOf = useUserLookup();
   const invalidate = useInvalidateInitiatives();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -725,8 +725,9 @@ export function InitiativeDetailPanel({
   });
 
   const team = initiative ? teamOf(initiative.teamId) : undefined;
-  const contact = initiative ? userOf(initiative.contactPerson) : undefined;
-  const submitter = initiative ? userOf(initiative.submittedBy) : undefined;
+  const userOf = useUsersById([initiative?.contactPerson, initiative?.submittedBy]);
+  const contact = userOf(initiative?.contactPerson);
+  const submitter = userOf(initiative?.submittedBy);
   const isOwner = canEditInitiative(user, initiative);
   const canDelete = !!initiative && (user.role === "admin" || initiative.submittedBy === user.id);
   const [merging, setMerging] = useState(false);
@@ -841,6 +842,7 @@ export function InitiativeDetailPanel({
               <div className="mb-3 flex flex-wrap items-center gap-1.5">
                 <StatusBadge status={initiative.status} />
                 <TierBadge tier={initiative.tier} />
+                {initiative.restricted && <RestrictedBadge />}
                 {initiative.embeddingReady === false &&
                   (aiOff ? (
                     <span
@@ -952,6 +954,7 @@ export function InitiativeDetailPanel({
                 icon={<GitBranch className="h-3 w-3" />}
                 action={
                   !adding &&
+                  !initiative.restricted &&
                   canRelate(user, initiative) && (
                     <button
                       type="button"
@@ -970,8 +973,9 @@ export function InitiativeDetailPanel({
               {edgesLoading && <Skeleton className="h-14" />}
               {edges && edges.length === 0 && !adding && (
                 <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-subtle">
-                  Not connected to other teams&apos; work yet. Add what this builds on, replaces or
-                  relates to, so those teams know.
+                  {initiative.restricted
+                    ? "Restricted initiatives aren't connected to other teams' work."
+                    : "Not connected to other teams' work yet. Add what this builds on, replaces or relates to, so those teams know."}
                 </p>
               )}
               {edges && edges.length > 0 && (
@@ -1000,10 +1004,7 @@ export function InitiativeDetailPanel({
                             <Arrow className="h-3.5 w-3.5" />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span
-                              className="block text-[11px] font-medium"
-                              style={{ color: meta?.hex }}
-                            >
+                            <span className="block text-[11px] font-medium text-muted">
                               {meta ? (outgoing ? meta.outgoing : meta.incoming) : edge.type}
                             </span>
                             <span className="block truncate text-sm text-foreground group-hover:text-accent">

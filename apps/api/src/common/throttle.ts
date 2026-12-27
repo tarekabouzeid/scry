@@ -41,7 +41,21 @@ export const LlmThrottle = () => Throttle({ default: { ttl: MINUTE, limit: 20 } 
 /** Semantic search embeds the query on every call (and the graph view types-ahead). */
 export const SearchThrottle = () => Throttle({ default: { ttl: MINUTE, limit: 60 } });
 
-/** Sign-in, OAuth and token minting: slow down guessing and abuse. */
+/**
+ * Endpoints open to anyone (sign-in, the OAuth server): counted by address
+ * only. The credential isn't checked before the limit, so a made-up one
+ * would otherwise buy a fresh budget on every request.
+ */
+export const PublicAuthThrottle = () =>
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 30,
+      getTracker: (req: Record<string, unknown>) => `ip:${(req as unknown as Request).ip}`,
+    },
+  });
+
+/** Minting tokens and approving AI tools, as a signed-in person. */
 export const AuthThrottle = () => Throttle({ default: { ttl: MINUTE, limit: 30 } });
 
 /** Bulk writes (imports). */

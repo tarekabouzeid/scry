@@ -83,6 +83,7 @@
   ],
   "users": [
     {
+      "id": "5c7a0000-0000-4000-8000-000000000001",
       "username": "alice",
       "email": "alice@example.com",
       "emailVerified": true,
@@ -101,6 +102,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000002",
       "username": "dan",
       "email": "dan@example.com",
       "emailVerified": true,
@@ -119,6 +121,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000003",
       "username": "bob",
       "email": "bob@example.com",
       "emailVerified": true,
@@ -137,6 +140,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000004",
       "username": "sam",
       "email": "sam@example.com",
       "emailVerified": true,
@@ -155,6 +159,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000005",
       "username": "carol",
       "email": "carol@example.com",
       "emailVerified": true,
@@ -173,6 +178,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000006",
       "username": "priya",
       "email": "priya@example.com",
       "emailVerified": true,
@@ -191,6 +197,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000007",
       "username": "lena",
       "email": "lena@example.com",
       "emailVerified": true,
@@ -209,6 +216,7 @@
       ]
     },
     {
+      "id": "5c7a0000-0000-4000-8000-000000000008",
       "username": "omar",
       "email": "omar@example.com",
       "emailVerified": true,

@@ -16,6 +16,7 @@
   "devDependencies": {
     "@playwright/test": "1.63.0",
     "@types/node": "^24.0.0",
+    "axe-core": "^4.14.1",
     "jose": "^6.2.12",
     "postgres": "^3.4.9",
     "typescript": "~6.0.3",
